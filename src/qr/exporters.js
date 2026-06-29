@@ -1,3 +1,4 @@
+import { TARGET_INVERTED, TARGET_ORIGINAL, visibilityAllows } from "../layer-state.js";
 import { serializeProject } from "../project-codec.js";
 
 const previewBackground = "#080913";
@@ -180,12 +181,12 @@ export function socialProjectVariant(project, variant) {
       ...project,
       baseVisible: false,
       visibleLayers: visibleLayersFor(project, {
-        white: (color) => layerVisible(project, color, "white"),
-        black: (color) => layerVisible(project, color, "black")
+        original: (color) => layerVisible(project, color, TARGET_ORIGINAL),
+        inverted: (color) => layerVisible(project, color, TARGET_INVERTED)
       })
     };
   }
-  const markerTarget = variant === "inverted" ? "black" : "white";
+  const markerTarget = variant === "inverted" ? TARGET_INVERTED : TARGET_ORIGINAL;
   const sourceInverted = variant === "inverted" ? !project.sourceInverted : project.sourceInverted;
   return {
     ...project,
@@ -194,11 +195,11 @@ export function socialProjectVariant(project, variant) {
     backgroundColor: variant === "inverted" ? project.baseColor : project.backgroundColor,
     baseColor: variant === "inverted" ? project.backgroundColor : project.baseColor,
     markers: (project.markers || [])
-      .filter((marker) => (marker.target || "white") === markerTarget)
-      .map((marker) => ({ ...marker, target: "white" })),
+      .filter((marker) => (marker.target || TARGET_ORIGINAL) === markerTarget)
+      .map((marker) => ({ ...marker, target: TARGET_ORIGINAL })),
     visibleLayers: visibleLayersFor(project, {
-      white: (color) => layerVisible(project, color, markerTarget),
-      black: () => false
+      original: (color) => layerVisible(project, color, markerTarget),
+      inverted: () => false
     })
   };
 }
@@ -211,13 +212,11 @@ export function socialVariantHasContent(project, variant) {
 
 function visibleLayersFor(project, value) {
   return Object.fromEntries(
-    Object.keys(project.colorLayers || {}).map((color) => [
-      color,
-      {
-        white: typeof value.white === "function" ? value.white(color) : value.white,
-        black: typeof value.black === "function" ? value.black(color) : value.black
-      }
-    ])
+    Object.keys(project.colorLayers || {}).map((color) => {
+      const original = typeof value.original === "function" ? value.original(color) : value.original;
+      const inverted = typeof value.inverted === "function" ? value.inverted(color) : value.inverted;
+      return [color, (original ? TARGET_ORIGINAL : 0) | (inverted ? TARGET_INVERTED : 0)];
+    })
   );
 }
 
@@ -423,7 +422,7 @@ function projectMarkers(project) {
   return (project.markers || []).filter((marker) => (
     marker?.label &&
     marker?.color &&
-    layerVisible(project, marker.color, marker.target || "white") &&
+    layerVisible(project, marker.color, marker.target || TARGET_ORIGINAL) &&
     Number.isFinite(marker.x) &&
     Number.isFinite(marker.y) &&
     marker.x >= 0 &&
@@ -512,13 +511,13 @@ function projectLayerEntries(project) {
 
 function layerVisible(project, color, target) {
   const value = project.visibleLayers?.[color];
-  return value?.[target] !== false;
+  return visibilityAllows(value, target);
 }
 
 function cellVisualTarget(project, x, y) {
   const matrixBit = Boolean(project.matrix?.[y]?.[x]);
   const visuallyBlack = project.sourceInverted ? !matrixBit : matrixBit;
-  return visuallyBlack ? "black" : "white";
+  return visuallyBlack ? TARGET_INVERTED : TARGET_ORIGINAL;
 }
 
 export function projectFilename(project, extension, exportedAt = new Date()) {
@@ -532,6 +531,7 @@ function projectVariantFilename(project, variant, extension, exportedAt = new Da
 }
 
 function readableProjectLabel(project) {
+  if (project.name?.trim()) return slugify(project.name.trim());
   const decodedLabel = labelFromDecodedText(project.decodedText);
   return slugify(decodedLabel || stripFileExtension(project.sourceName || "") || "qr");
 }

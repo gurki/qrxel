@@ -1,3 +1,6 @@
+import { TARGET_ORIGINAL, VISIBILITY_BOTH } from "../layer-state.js";
+import { generateUlid } from "../ulid.js";
+
 const quietZone = 4;
 const warpSize = 1024;
 const sampleOffsets = [
@@ -125,21 +128,22 @@ export function projectFromExtraction(extraction, metadata) {
   const paperColor = metadata.paperColor || "#fff8e8";
   const backgroundColor = sourceInverted ? inkColor : paperColor;
   const baseColor = sourceInverted ? paperColor : inkColor;
-  const layerTarget = "white";
   const colorLayers = Object.fromEntries((metadata.paletteColors || []).map((color) => [
     color,
     matrix.map((row) => row.map(() => false))
   ]));
 
   return {
-    version: 5,
+    version: 6,
+    id: generateUlid(),
+    name: metadata.name || "",
     paletteVersion: metadata.paletteVersion || 1,
     matrix,
     baseLayer: matrix.map((row) => row.map(Boolean)),
     baseColor,
     colorLayers,
-    layerTargets: Object.fromEntries((metadata.paletteColors || []).map((color) => [color, layerTarget])),
-    visibleLayers: Object.fromEntries((metadata.paletteColors || []).map((color) => [color, { white: true, black: true }])),
+    layerTargets: Object.fromEntries((metadata.paletteColors || []).map((color) => [color, TARGET_ORIGINAL])),
+    visibleLayers: Object.fromEntries((metadata.paletteColors || []).map((color) => [color, VISIBILITY_BOTH])),
     markers: [],
     markersVisible: true,
     sourceInverted,

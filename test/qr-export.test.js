@@ -9,6 +9,8 @@ import { invertProjectPolarity } from "../src/project.js";
 import { artworkAltText, inputAltText, invertedAltText, layersAltText, originalAltText, postQrxelToBluesky, tagFacets } from "../src/bluesky.js";
 import { deserializeProject, packLayer, serializeProject, unpackLayer } from "../src/project-codec.js";
 import { loadEmbedSourceThumbnailSetting, removeSavedProjectThumbnail, saveEmbedSourceThumbnailSetting, saveLastProject } from "../src/storage.js";
+import { TARGET_INVERTED, TARGET_ORIGINAL } from "../src/layer-state.js";
+import { isUlid } from "../src/ulid.js";
 
 function matrixFromSymbol(symbol) {
   const dim = symbol.modules.size;
@@ -106,8 +108,8 @@ function photoLikeImageWithQr(matrix) {
   return { data, width, height };
 }
 
-function visibleLayer(white = true, black = true) {
-  return { white, black };
+function visibleLayer(original = true, inverted = true) {
+  return (original ? TARGET_ORIGINAL : 0) | (inverted ? TARGET_INVERTED : 0);
 }
 
 async function withFakeCanvas(callback) {
@@ -178,14 +180,16 @@ test("Project keeps the QR matrix immutable from overlapping color layers", () =
   );
   project.colorLayers["#ffafcc"][0][0] = true;
 
-  assert.equal(project.version, 5);
+  assert.equal(project.version, 6);
+  assert.ok(isUlid(project.id));
+  assert.equal(project.name, "");
   assert.equal(project.matrix.length, dim);
   assert.equal(project.backgroundColor, "#fff8e8");
   assert.equal(project.matrix[0][0], matrix[0][0]);
   assert.equal(project.baseLayer[0][0], matrix[0][0]);
   assert.notEqual(project.colorLayers["#ffafcc"], project.matrix);
   assert.equal(project.colorLayers["#76f7d0"][0][0], false);
-  assert.equal(project.layerTargets["#76f7d0"], "white");
+  assert.equal(project.layerTargets["#76f7d0"], TARGET_ORIGINAL);
   assert.deepEqual(project.markers, []);
   assert.equal(project.markersVisible, true);
   assert.ok(scoreQrMatrix(matrix) > 0.9);
@@ -214,7 +218,7 @@ test("project creation stores source thumbnail metadata", () => {
 
 test("project codec stores bitmap layers as compact base64 bits", () => {
   const project = {
-    version: 5,
+    version: 6,
     paletteVersion: 2,
     matrix: [
       [true, false, true],
@@ -236,7 +240,7 @@ test("project codec stores bitmap layers as compact base64 bits", () => {
       ]
     },
     visibleLayers: { "#76f7d0": visibleLayer() },
-    layerTargets: { "#76f7d0": "white" },
+    layerTargets: { "#76f7d0": TARGET_ORIGINAL },
     markers: [],
     markersVisible: true,
     quietZone: 4,
@@ -271,7 +275,7 @@ test("project codec stores bitmap layers as compact base64 bits", () => {
 test("thumbnail privacy setting persists and sanitizes saved project data", async () => {
   await withMockLocalStorage(() => {
     const project = {
-      version: 5,
+      version: 6,
       paletteVersion: 2,
       matrix: [
         [true, false],
@@ -312,6 +316,7 @@ test("thumbnail privacy setting persists and sanitizes saved project data", asyn
 
 test("project codec derives base layer from matrix bits", () => {
   const project = {
+    version: 6,
     bitmapEncoding: "base64-bits-v1",
     dimension: 3,
     matrixBits: packLayer([
@@ -355,7 +360,7 @@ test("inverting polarity preserves existing paint layers", () => {
   assert.equal(project.colorLayers["#76f7d0"], paintLayer);
   assert.equal(project.colorLayers["#76f7d0"][0][0], true);
   assert.deepEqual(project.visibleLayers["#76f7d0"], visibleLayer(false, false));
-  assert.equal(project.layerTargets["#76f7d0"], "white");
+  assert.equal(project.layerTargets["#76f7d0"], TARGET_ORIGINAL);
 
   invertProjectPolarity(project);
 
@@ -372,6 +377,16 @@ test("export filename includes timestamp and decoded QR URL", () => {
   );
 
   assert.equal(filename, "qrxel-20260629-010203z-example-com-menu-today.svg");
+});
+
+test("export filename prefers a custom project name", () => {
+  const filename = projectFilename(
+    { name: "Tiny Duck Sighting", decodedText: "https://example.com/menu/today" },
+    "png",
+    new Date("2026-06-29T01:02:03.456Z")
+  );
+
+  assert.equal(filename, "qrxel-20260629-010203z-tiny-duck-sighting.png");
 });
 
 test("share helpers produce Bluesky-ready defaults", () => {
@@ -394,8 +409,8 @@ test("Bluesky helpers generate alt text and hashtag facets", () => {
     markersVisible: true,
     visibleLayers: { "#76f7d0": visibleLayer(), "#ff86c8": visibleLayer(false, false) },
     markers: [
-      { label: "cat", color: "#76f7d0", target: "white" },
-      { label: "moon", color: "#76f7d0", target: "black" },
+      { label: "cat", color: "#76f7d0", target: TARGET_ORIGINAL },
+      { label: "moon", color: "#76f7d0", target: TARGET_INVERTED },
       { label: "hidden", color: "#ff86c8" }
     ]
   };
@@ -467,8 +482,8 @@ test("Bluesky post embeds original, inverted, layers, and source images with mar
         markersVisible: true,
         visibleLayers: { "#76f7d0": visibleLayer(), "#ff86c8": visibleLayer(false, false) },
         markers: [
-          { label: "cat", color: "#76f7d0", target: "white" },
-          { label: "moon", color: "#76f7d0", target: "black" },
+          { label: "cat", color: "#76f7d0", target: TARGET_ORIGINAL },
+          { label: "moon", color: "#76f7d0", target: TARGET_INVERTED },
           { label: "hidden", color: "#ff86c8" }
         ]
       }
@@ -536,16 +551,16 @@ test("social variants honor current layer visibility and matrix choices", () => 
       "#8ea1ff": visibleLayer(false, false)
     },
     layerTargets: {
-      "#76f7d0": "white",
-      "#ff86c8": "white",
-      "#ffd166": "white",
-      "#8ea1ff": "white"
+      "#76f7d0": TARGET_ORIGINAL,
+      "#ff86c8": TARGET_ORIGINAL,
+      "#ffd166": TARGET_ORIGINAL,
+      "#8ea1ff": TARGET_ORIGINAL
     },
     markers: [
-      { id: "marker-1", x: 1, y: 0, label: "white cat", color: "#76f7d0", target: "white" },
-      { id: "marker-2", x: 0, y: 0, label: "black moon", color: "#ff86c8", target: "black" },
-      { id: "marker-3", x: 1, y: 0, label: "both sun", color: "#ffd166", target: "white" },
-      { id: "marker-4", x: 0, y: 0, label: "hidden", color: "#8ea1ff", target: "white" }
+      { id: "marker-1", x: 1, y: 0, label: "white cat", color: "#76f7d0", target: TARGET_ORIGINAL },
+      { id: "marker-2", x: 0, y: 0, label: "black moon", color: "#ff86c8", target: TARGET_INVERTED },
+      { id: "marker-3", x: 1, y: 0, label: "both sun", color: "#ffd166", target: TARGET_ORIGINAL },
+      { id: "marker-4", x: 0, y: 0, label: "hidden", color: "#8ea1ff", target: TARGET_ORIGINAL }
     ],
     markersVisible: true,
     quietZone: 4
@@ -624,12 +639,12 @@ test("social variants with no visible artwork content can be omitted", () => {
       "#8ea1ff": visibleLayer(false, false)
     },
     layerTargets: {
-      "#76f7d0": "white",
-      "#ff86c8": "white",
-      "#8ea1ff": "white"
+      "#76f7d0": TARGET_ORIGINAL,
+      "#ff86c8": TARGET_ORIGINAL,
+      "#8ea1ff": TARGET_ORIGINAL
     },
     markers: [
-      { id: "marker-1", x: 0, y: 0, label: "hidden marker", color: "#8ea1ff", target: "black" }
+      { id: "marker-1", x: 0, y: 0, label: "hidden marker", color: "#8ea1ff", target: TARGET_INVERTED }
     ],
     markersVisible: true,
     quietZone: 4
@@ -675,8 +690,8 @@ test("share payload omits social images without visible artwork content", async 
       "#ff86c8": visibleLayer(false, false)
     },
     layerTargets: {
-      "#76f7d0": "white",
-      "#ff86c8": "white"
+      "#76f7d0": TARGET_ORIGINAL,
+      "#ff86c8": TARGET_ORIGINAL
     },
     markers: [],
     markersVisible: true,
@@ -736,7 +751,7 @@ test("sampler detects inverted light-on-dark QR sources", () => {
   assert.equal(project.baseColor, "#fff8e8");
   assert.equal(project.baseLayer[0][0], expected[0][0]);
   assert.equal(project.colorLayers["#76f7d0"][0][0], false);
-  assert.equal(project.layerTargets["#76f7d0"], "white");
+  assert.equal(project.layerTargets["#76f7d0"], TARGET_ORIGINAL);
 });
 
 test("version-aware extraction preserves finder pattern geometry", () => {
@@ -794,8 +809,8 @@ test("SVG export preserves crisp module rectangles and quiet zone", () => {
       "#a8dadc": visibleLayer()
     },
     layerTargets: {
-      "#1f2937": "white",
-      "#a8dadc": "white"
+      "#1f2937": TARGET_ORIGINAL,
+      "#a8dadc": TARGET_ORIGINAL
     },
     quietZone: 4
   };
@@ -829,7 +844,7 @@ test("SVG export includes marker labels as overlay callouts", () => {
       "#76f7d0": visibleLayer()
     },
     layerTargets: {
-      "#76f7d0": "white"
+      "#76f7d0": TARGET_ORIGINAL
     },
     markers: [
       { id: "marker-1", x: 0, y: 0, label: "cat & road", color: "#76f7d0" }
@@ -867,11 +882,11 @@ test("marker export follows marker and layer visibility", () => {
       "#76f7d0": visibleLayer(false, false)
     },
     layerTargets: {
-      "#76f7d0": "white"
+      "#76f7d0": TARGET_ORIGINAL
     },
     markers: [
-      { id: "marker-1", x: 0, y: 0, label: "cat", color: "#76f7d0", target: "white" },
-      { id: "marker-2", x: 1, y: 1, label: "moon", color: "#76f7d0", target: "black" }
+      { id: "marker-1", x: 0, y: 0, label: "cat", color: "#76f7d0", target: TARGET_ORIGINAL },
+      { id: "marker-2", x: 1, y: 1, label: "moon", color: "#76f7d0", target: TARGET_INVERTED }
     ],
     markersVisible: true,
     quietZone: 4
@@ -914,11 +929,11 @@ test("social inverted export uses black-side markers", () => {
       "#76f7d0": visibleLayer()
     },
     layerTargets: {
-      "#76f7d0": "white"
+      "#76f7d0": TARGET_ORIGINAL
     },
     markers: [
-      { id: "marker-1", x: 1, y: 0, label: "cat", color: "#76f7d0", target: "white" },
-      { id: "marker-2", x: 0, y: 0, label: "moon", color: "#76f7d0", target: "black" }
+      { id: "marker-1", x: 1, y: 0, label: "cat", color: "#76f7d0", target: TARGET_ORIGINAL },
+      { id: "marker-2", x: 0, y: 0, label: "moon", color: "#76f7d0", target: TARGET_INVERTED }
     ],
     markersVisible: true,
     quietZone: 4
@@ -960,8 +975,8 @@ test("hidden color layers are omitted from SVG export", () => {
       "#76f7d0": visibleLayer(false, false)
     },
     layerTargets: {
-      "#17172f": "white",
-      "#76f7d0": "white"
+      "#17172f": TARGET_ORIGINAL,
+      "#76f7d0": TARGET_ORIGINAL
     },
     quietZone: 4
   };
@@ -993,7 +1008,7 @@ test("SVG export can hide one color layer side inferred from the matrix", () => 
       "#76f7d0": visibleLayer(true, false)
     },
     layerTargets: {
-      "#76f7d0": "white"
+      "#76f7d0": TARGET_ORIGINAL
     },
     quietZone: 4
   };
@@ -1030,8 +1045,8 @@ test("overlapping color layers can occupy the same module", () => {
       "#76f7d0": visibleLayer()
     },
     layerTargets: {
-      "#17172f": "white",
-      "#76f7d0": "white"
+      "#17172f": TARGET_ORIGINAL,
+      "#76f7d0": TARGET_ORIGINAL
     },
     quietZone: 4
   };
@@ -1064,7 +1079,7 @@ test("base layer exports below paint layers", () => {
       "#76f7d0": visibleLayer()
     },
     layerTargets: {
-      "#76f7d0": "white"
+      "#76f7d0": TARGET_ORIGINAL
     },
     quietZone: 4
   };

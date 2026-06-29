@@ -1,4 +1,5 @@
 import "./styles.css";
+import { TARGET_INVERTED, TARGET_ORIGINAL, VISIBILITY_BOTH, VISIBILITY_NONE, nextVisibility, normalizeTarget, normalizeVisibility, targetName, visibilityAllows, visibilityMode } from "./layer-state.js";
 import { extractQrMatrix, projectFromExtraction } from "./qr/extract.js";
 import { exportProjectJson, exportPng, exportSvg, prepareSharePayload } from "./qr/exporters.js";
 import { findQrCode } from "./qr/scan.js";
@@ -6,6 +7,7 @@ import { invertProjectPolarity } from "./project.js";
 import { loadEmbedSourceThumbnailSetting, loadLastProject, removeSavedProjectThumbnail, saveEmbedSourceThumbnailSetting, saveLastProject } from "./storage.js";
 import { invertedAltText, clearBlueskySession, inputAltText, layersAltText, loadBlueskySession, loginBluesky, originalAltText, postQrxelToBluesky, shareCaption as blueskyCaption } from "./bluesky.js";
 import { deserializeProject } from "./project-codec.js";
+import { generateUlid, isUlid } from "./ulid.js";
 
 const palette = [
   { id: "ice", name: "Ice", color: "#3dbed2" },
@@ -20,15 +22,14 @@ const palette = [
 const baseInk = "#17172f";
 const basePaper = "#fff8e8";
 const previewBackground = "#080913";
-const layerTargetKinds = ["white", "black"];
-const initialLayerTargets = Object.fromEntries(palette.map((item) => [item.color, "white"]));
+const initialLayerTargets = Object.fromEntries(palette.map((item) => [item.color, TARGET_ORIGINAL]));
 
 const html = `
   <main class="app">
     <header class="topbar">
       <div>
-        <p class="brand">qrxel</p>
-        <h1>Pixel QR</h1>
+        <p class="brand">quirky qr-code pixel art</p>
+        <h1>qrxel</h1>
       </div>
       <div class="top-actions">
         <button class="icon-button" data-action="save" title="Save" aria-label="Save">
@@ -117,6 +118,10 @@ const html = `
             <input id="embedSourceThumbnail" type="checkbox">
             <span>Embed source thumbnail in projects</span>
           </label>
+        </div>
+        <div class="project-panel" aria-label="Project">
+          <p class="settings-label">Project</p>
+          <input id="projectName" type="text" maxlength="80" placeholder="project name" aria-label="Project name">
         </div>
         <div class="bluesky-panel" aria-label="Bluesky">
           <p class="settings-label">Bluesky</p>
@@ -213,6 +218,7 @@ const els = {
   bskyHandle: document.querySelector("#bskyHandle"),
   bskyPassword: document.querySelector("#bskyPassword"),
   bskyCaption: document.querySelector("#bskyCaption"),
+  projectName: document.querySelector("#projectName"),
   embedSourceThumbnail: document.querySelector("#embedSourceThumbnail"),
   bskyLoginButton: document.querySelector('[data-action="bsky-login"]'),
   bskyPostButton: document.querySelector('[data-action="bsky-post"]'),
@@ -322,7 +328,7 @@ function cloneColorLayers(colorLayers) {
 function cloneVisibleLayers(visibleLayers = {}) {
   return Object.fromEntries(Object.entries(visibleLayers).map(([color, value]) => [
     color,
-    { white: value?.white !== false, black: value?.black !== false }
+    normalizeVisibility(value)
   ]));
 }
 
@@ -348,11 +354,11 @@ function defaultColorLayers(project) {
 }
 
 function defaultLayerTargets() {
-  return Object.fromEntries(paletteColors().map((color) => [color, "white"]));
+  return Object.fromEntries(paletteColors().map((color) => [color, TARGET_ORIGINAL]));
 }
 
 function defaultVisibleLayers() {
-  return Object.fromEntries(paletteColors().map((color) => [color, { white: true, black: true }]));
+  return Object.fromEntries(paletteColors().map((color) => [color, VISIBILITY_BOTH]));
 }
 
 function paletteColors() {
@@ -360,6 +366,9 @@ function paletteColors() {
 }
 
 function ensureProjectLayers(project) {
+  project.version = 6;
+  project.id = project.id || generateUlid();
+  project.name = String(project.name || "").trim().slice(0, 80);
   project.sourceInverted = Boolean(project.sourceInverted);
   project.baseLayer = normalizeLayer(project.baseLayer, project.matrix.length);
   if (project.baseVisible == null) project.baseVisible = true;
@@ -374,13 +383,13 @@ function normalizeMarkers(markers, dim) {
   if (!Array.isArray(markers)) return [];
   const fallbackColor = paletteColors()[0];
   return markers
-    .map((marker, index) => ({
-      id: String(marker.id || `marker-${Date.now()}-${index}`),
+    .map((marker) => ({
+      id: isUlid(marker.id) ? marker.id : generateUlid(),
       x: Math.round(Number(marker.x)),
       y: Math.round(Number(marker.y)),
       label: String(marker.label || "").trim().slice(0, 48),
       color: paletteColors().includes(marker.color) ? marker.color : fallbackColor,
-      target: marker.target === "black" ? "black" : "white"
+      target: normalizeTarget(marker.target)
     }))
     .filter((marker) => marker.label && marker.x >= 0 && marker.y >= 0 && marker.x < dim && marker.y < dim);
 }
@@ -400,18 +409,15 @@ function normalizeVisibleLayers(visibleLayers = {}) {
     ...defaultVisibleLayers(),
     ...Object.fromEntries(paletteColors().map((color) => {
       const value = visibleLayers[color];
-      return [color, {
-        white: value?.white !== false,
-        black: value?.black !== false
-      }];
+      return [color, normalizeVisibility(value)];
     }))
   };
 }
 
-function normalizeLayerTargets(layerTargets) {
+function normalizeLayerTargets(layerTargets = {}) {
   return Object.fromEntries(paletteColors().map((color) => [
     color,
-    layerTargets[color] === "black" ? "black" : "white"
+    normalizeTarget(layerTargets[color])
   ]));
 }
 
@@ -428,12 +434,11 @@ function normalizeLayer(layer, dim) {
 function isLayerVisible(color, target = layerTarget(color)) {
   if (!state.project?.visibleLayers) return true;
   const value = state.project.visibleLayers[color];
-  return value?.[target] !== false;
+  return visibilityAllows(value, target);
 }
 
 function isColorLayerVisible(color) {
-  const value = state.project?.visibleLayers?.[color];
-  return value?.white !== false || value?.black !== false;
+  return normalizeVisibility(state.project?.visibleLayers?.[color]) !== VISIBILITY_NONE;
 }
 
 function isBaseVisible() {
@@ -492,6 +497,8 @@ function updateUi() {
   els.bskyForgetButton.disabled = !state.bskySession;
   els.bskyLoginButton.textContent = state.bskySession ? "Connected" : "Connect";
   els.bskyHandle.value = state.bskySession?.handle || els.bskyHandle.value;
+  els.projectName.disabled = !ready;
+  if (document.activeElement !== els.projectName) els.projectName.value = ready ? state.project.name || "" : "";
   renderLayers();
   updatePaletteState();
 }
@@ -517,7 +524,7 @@ function renderPalette() {
     button.dataset.target = layerTarget(item.color);
     button.style.setProperty("--swatch", item.color);
     button.classList.toggle("active", item.color === state.activeColor);
-    button.classList.toggle("target-white", layerTarget(item.color) === "white");
+    button.classList.toggle("target-white", layerTarget(item.color) === TARGET_ORIGINAL);
     button.addEventListener("click", () => selectColor(item.color));
     els.palette.append(button);
   }
@@ -592,17 +599,17 @@ function updatePaletteState() {
     swatch.classList.toggle("active", Boolean(selectedColor || selectedTool));
     if (swatch.dataset.color) {
       swatch.dataset.target = layerTarget(swatch.dataset.color);
-      swatch.classList.toggle("target-white", layerTarget(swatch.dataset.color) === "white");
+      swatch.classList.toggle("target-white", layerTarget(swatch.dataset.color) === TARGET_ORIGINAL);
     }
   });
 }
 
 function layerTarget(color) {
-  return (state.project?.layerTargets?.[color] || state.layerTargets[color]) === "white" ? "white" : "black";
+  return normalizeTarget(state.project?.layerTargets?.[color] || state.layerTargets[color]);
 }
 
 function toggleLayerTarget(color) {
-  const nextTarget = layerTarget(color) === "white" ? "black" : "white";
+  const nextTarget = layerTarget(color) === TARGET_ORIGINAL ? TARGET_INVERTED : TARGET_ORIGINAL;
   state.layerTargets[color] = nextTarget;
   if (hasProject()) {
     ensureProjectLayers(state.project);
@@ -611,30 +618,22 @@ function toggleLayerTarget(color) {
   }
   invalidateSharePayload();
   updatePaletteState();
-  setStatus(`${palette.find((item) => item.color === color)?.name || "Color"} affects ${nextTarget} pixels.`);
+  setStatus(`${palette.find((item) => item.color === color)?.name || "Color"} affects ${targetName(nextTarget)} pixels.`);
 }
 
 function layerVisibilityMode(color) {
-  const value = state.project?.visibleLayers?.[color];
-  const white = value?.white !== false;
-  const black = value?.black !== false;
-  if (white && black) return "both";
-  if (white) return "white";
-  if (black) return "black";
-  return "none";
+  return visibilityMode(state.project?.visibleLayers?.[color]);
 }
 
-function nextLayerVisibility(mode) {
-  if (mode === "both") return { mode: "white", value: { white: true, black: false } };
-  if (mode === "white") return { mode: "black", value: { white: false, black: true } };
-  if (mode === "black") return { mode: "none", value: { white: false, black: false } };
-  return { mode: "both", value: { white: true, black: true } };
+function nextLayerVisibility(value) {
+  const next = nextVisibility(value);
+  return { mode: visibilityMode(next), value: next };
 }
 
 function toggleLayer(color) {
   if (!hasProject()) return;
   ensureProjectLayers(state.project);
-  const next = nextLayerVisibility(layerVisibilityMode(color));
+  const next = nextLayerVisibility(state.project.visibleLayers[color]);
   state.project.visibleLayers[color] = next.value;
   state.project.savedAt = new Date().toISOString();
   invalidateSharePayload();
@@ -970,7 +969,7 @@ function paintAt(point) {
   }
 
   if (layer[cell.y][cell.x]) return false;
-  state.project.visibleLayers[state.activeColor][target] = true;
+  state.project.visibleLayers[state.activeColor] = normalizeVisibility(state.project.visibleLayers[state.activeColor]) | target;
   layer[cell.y][cell.x] = true;
   state.project.savedAt = new Date().toISOString();
   state.didPaint = true;
@@ -979,7 +978,7 @@ function paintAt(point) {
 }
 
 function cellMatchesLayerTarget(cell, color) {
-  const wantsBlack = layerTarget(color) === "black";
+  const wantsBlack = layerTarget(color) === TARGET_INVERTED;
   return cellIsVisuallyBlack(cell) === wantsBlack;
 }
 
@@ -989,7 +988,7 @@ function cellIsVisuallyBlack(cell) {
 }
 
 function cellVisualTarget(cell) {
-  return cellIsVisuallyBlack(cell) ? "black" : "white";
+  return cellIsVisuallyBlack(cell) ? TARGET_INVERTED : TARGET_ORIGINAL;
 }
 
 function distance(a, b) {
@@ -1050,14 +1049,14 @@ function commitPendingMarker() {
     setStatus("Marker updated.");
   } else {
     state.project.markers.push({
-      id: `marker-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      id: generateUlid(),
       x: cell.x,
       y: cell.y,
       label: trimmed,
       color: state.activeColor,
       target: layerTarget(state.activeColor)
     });
-    state.project.visibleLayers[state.activeColor][layerTarget(state.activeColor)] = true;
+    state.project.visibleLayers[state.activeColor] = normalizeVisibility(state.project.visibleLayers[state.activeColor]) | layerTarget(state.activeColor);
     setStatus("Marker added.");
   }
   state.project.savedAt = new Date().toISOString();
@@ -1310,7 +1309,7 @@ async function openProject(file) {
 
 function validateProject(project) {
   const dim = project?.matrix?.length;
-  if (!dim) {
+  if (project?.version !== 6 || !isUlid(project.id) || typeof project.name !== "string" || !dim) {
     throw new Error("Project file is not valid.");
   }
   for (let y = 0; y < dim; y += 1) {
@@ -1318,7 +1317,6 @@ function validateProject(project) {
       throw new Error("Project matrix is not valid.");
     }
   }
-  project.version = 5;
   if (!project.quietZone || !project.backgroundColor || !project.baseLayer || !project.baseColor || !project.colorLayers || !project.layerTargets || !project.visibleLayers || !("sourceThumbnail" in project) || !Array.isArray(project.markers) || typeof project.markersVisible !== "boolean") {
     throw new Error("Project file is not current.");
   }
@@ -1523,6 +1521,15 @@ function setEmbedSourceThumbnail(enabled) {
   updateUi();
 }
 
+function setProjectName(value) {
+  if (!hasProject()) return;
+  const nextName = String(value || "").trim().slice(0, 80);
+  if (state.project.name === nextName) return;
+  state.project.name = nextName;
+  state.project.savedAt = new Date().toISOString();
+  invalidateSharePayload();
+}
+
 function openSettings() {
   els.settingsOverlay.hidden = false;
 }
@@ -1547,6 +1554,7 @@ function bindEvents() {
   });
   els.bskyLoginButton.addEventListener("click", connectBluesky);
   els.embedSourceThumbnail.addEventListener("change", () => setEmbedSourceThumbnail(els.embedSourceThumbnail.checked));
+  els.projectName.addEventListener("input", () => setProjectName(els.projectName.value));
   els.bskyPostButton.addEventListener("click", previewBlueskyPost);
   els.confirmBskyPostButton.addEventListener("click", confirmBlueskyPost);
   document.querySelectorAll('[data-action="close-post-preview"]').forEach((button) => {

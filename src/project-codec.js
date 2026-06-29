@@ -1,11 +1,12 @@
 const bitmapEncoding = "base64-bits-v1";
+const projectVersion = 6;
 
 export function serializeProject(project, options = {}) {
   const includeSourceThumbnail = options.includeSourceThumbnail !== false;
   const dim = project.matrix.length;
   const serialized = {
     ...project,
-    version: 5,
+    version: projectVersion,
     bitmapEncoding,
     dimension: dim,
     matrixBits: packLayer(project.matrix),
@@ -21,6 +22,9 @@ export function serializeProject(project, options = {}) {
 }
 
 export function deserializeProject(project) {
+  if (project?.version !== projectVersion) {
+    throw new Error("Project file is not current.");
+  }
   if (!project?.bitmapEncoding) {
     throw new Error("Project bitmap encoding is missing.");
   }
@@ -34,7 +38,7 @@ export function deserializeProject(project) {
   const matrix = unpackLayer(project.matrixBits, dim);
   const deserialized = {
     ...project,
-    version: 5,
+    version: projectVersion,
     matrix,
     baseLayer: cloneLayer(matrix),
     colorLayers: Object.fromEntries(

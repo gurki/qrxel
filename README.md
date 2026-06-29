@@ -1,4 +1,5 @@
-# qrxel
+# qrxel ☁️
+> quirky qr-code pixel art (/ˈkwɜːk.səl/)
 
 qrxel is a local-first, mobile-first PWA for turning QR codes into tiny pixel-art canvases. Upload or take a photo of a QR code, preserve its exact module grid, paint color layers on top, add labels for the shapes you see, and export or post the result.
 

@@ -16,3 +16,4 @@
 - Added a source-thumbnail privacy setting that can prevent thumbnails from being captured, saved locally, or embedded in project JSON exports.
 - Fixed Bluesky post preview rendering so omitted image variants disappear completely instead of showing blank placeholder slots.
 - Changed PNG export back to a single current-view image while keeping the multi-image variant flow dedicated to Bluesky posting.
+- Upgraded project JSON to a clean v6 schema with ULIDs for projects and markers, compact numeric layer visibility masks, numeric layer/marker targets, and a user-editable project name.

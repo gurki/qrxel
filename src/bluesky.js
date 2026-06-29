@@ -1,3 +1,5 @@
+import { TARGET_INVERTED, TARGET_ORIGINAL, visibilityAllows } from "./layer-state.js";
+
 const service = "https://bsky.social";
 const sessionKey = "qrxel:bluesky-session-v1";
 
@@ -76,11 +78,11 @@ export function artworkAltText(project) {
 }
 
 export function originalAltText(project) {
-  return artworkAltTextWithPrefix(project, "A qrxel artwork showing edits made on pixels matching the original scan polarity over the QR matrix.", "white");
+  return artworkAltTextWithPrefix(project, "A qrxel artwork showing edits made on pixels matching the original scan polarity over the QR matrix.", TARGET_ORIGINAL);
 }
 
 export function invertedAltText(project) {
-  return artworkAltTextWithPrefix(project, "An inverted qrxel companion image showing edits made on pixels that were black in the source QR code over the inverted QR matrix.", "black");
+  return artworkAltTextWithPrefix(project, "An inverted qrxel companion image showing edits made on pixels that were black in the source QR code over the inverted QR matrix.", TARGET_INVERTED);
 }
 
 export function layersAltText(project) {
@@ -178,12 +180,12 @@ function visibleMarkerLabels(project, target = null) {
   if (project?.markersVisible === false) return [];
   const visibleLayers = project?.visibleLayers || {};
   return (project?.markers || [])
-    .filter((marker) => marker?.label && (!target || marker.target === target) && layerVisible(visibleLayers[marker.color], marker.target || "white"))
+    .filter((marker) => marker?.label && (!target || marker.target === target) && layerVisible(visibleLayers[marker.color], marker.target || TARGET_ORIGINAL))
     .map((marker) => marker.label.trim())
     .filter(Boolean)
     .slice(0, 8);
 }
 
 function layerVisible(value, target) {
-  return value?.[target] !== false;
+  return visibilityAllows(value, target);
 }

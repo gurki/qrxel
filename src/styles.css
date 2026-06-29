@@ -67,7 +67,7 @@ button:active:not(:disabled) {
 
 .app {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto auto;
   min-height: 100dvh;
   padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
   gap: 10px;
@@ -153,7 +153,7 @@ h1 {
 
 .workspace {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
   min-height: 0;
 }
 
@@ -161,7 +161,7 @@ h1 {
   position: relative;
   display: grid;
   place-items: center;
-  min-height: min(70dvh, 760px);
+  min-height: 0;
   border: 3px solid var(--line-dark);
   border-radius: 0;
   background:
@@ -206,7 +206,7 @@ h1 {
 }
 
 #qrCanvas {
-  width: min(100%, 70dvh);
+  width: min(100%, 58dvh, 760px);
   max-width: 760px;
   aspect-ratio: 1;
   border: 3px solid #080913;
@@ -406,7 +406,7 @@ h1 {
   background: #fff8e8;
 }
 
-.layer-chip[data-mode="black"]::before {
+.layer-chip[data-mode="inverted"]::before {
   border-color: #fff8e8;
   background: #080913;
 }
@@ -512,7 +512,8 @@ h1 {
   font-size: 11px;
 }
 
-.privacy-panel {
+.privacy-panel,
+.project-panel {
   margin-bottom: 14px;
 }
 
@@ -614,6 +615,7 @@ h1 {
   margin-top: 10px;
 }
 
+.project-panel input,
 .bluesky-panel input,
 .bluesky-panel textarea {
   width: 100%;
@@ -629,6 +631,7 @@ h1 {
   box-shadow: 2px 2px 0 var(--line-dark);
 }
 
+.project-panel input,
 .bluesky-panel input {
   min-height: 36px;
   padding: 0 8px;
@@ -640,6 +643,7 @@ h1 {
   resize: vertical;
 }
 
+.project-panel input:focus,
 .bluesky-panel input:focus,
 .bluesky-panel textarea:focus {
   box-shadow: 2px 2px 0 var(--line-dark), 0 0 0 3px var(--accent);
@@ -770,5 +774,9 @@ button.is-off {
   .canvas-shell {
     min-height: 0;
     height: 100%;
+  }
+
+  #qrCanvas {
+    width: min(100%, 70dvh);
   }
 }
