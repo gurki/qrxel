@@ -1,0 +1,26 @@
+{
+  "name": "qrxel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.3.14",
+  "scripts": {
+    "dev": "bun --bun vite --host 127.0.0.1",
+    "build": "bun --bun vite build",
+    "preview": "bun --bun vite preview --host 127.0.0.1",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "heic2any": "0.0.4",
+    "heic-to": "1.5.2",
+    "jsqr": "1.4.0"
+  },
+  "devDependencies": {
+    "pngjs": "7.0.0",
+    "qrcode": "1.5.4",
+    "vite": "6.4.3"
+  },
+  "engines": {
+    "bun": ">=1.3.14"
+  }
+}
