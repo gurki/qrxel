@@ -38,10 +38,19 @@ export function exportSvg(project) {
 export async function exportPng(project) {
   if (!project) return;
   const exportedAt = new Date();
-  const payload = await prepareSharePayload(project, exportedAt);
-  for (const image of payload.images) {
-    downloadBlob(image.blob, projectVariantFilename(project, image.key, "png", exportedAt));
-  }
+  const blob = await makeCurrentPngBlob(project);
+  downloadBlob(blob, projectFilename(project, "png", exportedAt));
+}
+
+export async function makeCurrentPngBlob(project) {
+  return canvasToBlob(makeProjectCanvas(project, currentPngExportSize(project).width), "image/png");
+}
+
+export function currentPngExportSize(project) {
+  const total = project.matrix.length + project.quietZone * 2;
+  const scale = Math.max(8, Math.floor(2600 / total));
+  const size = total * scale;
+  return { width: size, height: size, scale };
 }
 
 export async function makeSocialPngBlob(project, variant = "original") {

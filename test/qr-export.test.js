@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import jsQR from "jsqr";
 import QRCode from "qrcode";
-import { makeSvgString, prepareSharePayload, projectFilename, shareAltText, shareCaption, socialExportSize, socialProjectVariant, socialVariantHasContent } from "../src/qr/exporters.js";
+import { currentPngExportSize, makeSvgString, prepareSharePayload, projectFilename, shareAltText, shareCaption, socialExportSize, socialProjectVariant, socialVariantHasContent } from "../src/qr/exporters.js";
 import { extractQrMatrix, projectFromExtraction, scoreQrMatrix } from "../src/qr/extract.js";
 import { findQrCode } from "../src/qr/scan.js";
 import { invertProjectPolarity } from "../src/project.js";
@@ -378,6 +378,15 @@ test("share helpers produce Bluesky-ready defaults", () => {
   assert.equal(shareCaption(), "I made a #qrxel");
   assert.equal(shareAltText(), "A colorful pixel-art QR code artwork made with qrxel.");
   assert.deepEqual(socialExportSize(), { width: 1200, height: 1200 });
+});
+
+test("current PNG export uses one square render of the current project view", () => {
+  const project = {
+    matrix: Array.from({ length: 21 }, () => Array.from({ length: 21 }, () => false)),
+    quietZone: 4
+  };
+
+  assert.deepEqual(currentPngExportSize(project), { width: 2581, height: 2581, scale: 89 });
 });
 
 test("Bluesky helpers generate alt text and hashtag facets", () => {

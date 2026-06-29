@@ -15,3 +15,4 @@
 - Made export and Bluesky posting visibility-aware, including original, inverted, layers-only, and source image variants that respect current layer states and omit empty artwork images.
 - Added a source-thumbnail privacy setting that can prevent thumbnails from being captured, saved locally, or embedded in project JSON exports.
 - Fixed Bluesky post preview rendering so omitted image variants disappear completely instead of showing blank placeholder slots.
+- Changed PNG export back to a single current-view image while keeping the multi-image variant flow dedicated to Bluesky posting.
