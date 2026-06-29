@@ -132,14 +132,14 @@ export function projectFromExtraction(extraction, metadata) {
   ]));
 
   return {
-    version: 3,
+    version: 5,
     paletteVersion: metadata.paletteVersion || 1,
     matrix,
     baseLayer: matrix.map((row) => row.map(Boolean)),
     baseColor,
     colorLayers,
     layerTargets: Object.fromEntries((metadata.paletteColors || []).map((color) => [color, layerTarget])),
-    visibleLayers: Object.fromEntries((metadata.paletteColors || []).map((color) => [color, true])),
+    visibleLayers: Object.fromEntries((metadata.paletteColors || []).map((color) => [color, { white: true, black: true }])),
     markers: [],
     markersVisible: true,
     sourceInverted,
@@ -148,7 +148,7 @@ export function projectFromExtraction(extraction, metadata) {
     confidence: extraction.confidence,
     decodedText: metadata.decodedText || "",
     sourceName: metadata.sourceName || "qr-code",
-    sourceThumbnail: metadata.sourceThumbnail || metadata.originalImage || null,
+    sourceThumbnail: metadata.sourceThumbnail || null,
     createdAt: now,
     savedAt: now
   };

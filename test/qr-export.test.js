@@ -105,6 +105,10 @@ function photoLikeImageWithQr(matrix) {
   return { data, width, height };
 }
 
+function visibleLayer(white = true, black = true) {
+  return { white, black };
+}
+
 test("Project keeps the QR matrix immutable from overlapping color layers", () => {
   const symbol = QRCode.create("https://example.com", { errorCorrectionLevel: "M" });
   const matrix = matrixFromSymbol(symbol);
@@ -116,7 +120,7 @@ test("Project keeps the QR matrix immutable from overlapping color layers", () =
   );
   project.colorLayers["#ffafcc"][0][0] = true;
 
-  assert.equal(project.version, 3);
+  assert.equal(project.version, 5);
   assert.equal(project.matrix.length, dim);
   assert.equal(project.backgroundColor, "#fff8e8");
   assert.equal(project.matrix[0][0], matrix[0][0]);
@@ -152,7 +156,7 @@ test("project creation stores source thumbnail metadata", () => {
 
 test("project codec stores bitmap layers as compact base64 bits", () => {
   const project = {
-    version: 3,
+    version: 5,
     paletteVersion: 2,
     matrix: [
       [true, false, true],
@@ -173,7 +177,7 @@ test("project codec stores bitmap layers as compact base64 bits", () => {
         [false, true, false]
       ]
     },
-    visibleLayers: { "#76f7d0": true },
+    visibleLayers: { "#76f7d0": visibleLayer() },
     layerTargets: { "#76f7d0": "white" },
     markers: [],
     markersVisible: true,
@@ -188,9 +192,7 @@ test("project codec stores bitmap layers as compact base64 bits", () => {
   assert.equal(serialized.dimension, 3);
   assert.equal("matrix" in serialized, false);
   assert.equal("baseLayer" in serialized, false);
-  assert.equal("baseLayerBits" in serialized, false);
   assert.equal("colorLayers" in serialized, false);
-  assert.equal("originalImage" in serialized, false);
   assert.equal("sourceThumbnail" in serialized, true);
   assert.deepEqual(restored.matrix, project.matrix);
   assert.deepEqual(restored.baseLayer, project.baseLayer);
@@ -234,14 +236,14 @@ test("inverting polarity preserves existing paint layers", () => {
   );
   const paintLayer = project.colorLayers["#76f7d0"];
   paintLayer[0][0] = true;
-  project.visibleLayers["#76f7d0"] = false;
+  project.visibleLayers["#76f7d0"] = visibleLayer(false, false);
 
   invertProjectPolarity(project);
 
   assert.equal(project.sourceInverted, true);
   assert.equal(project.colorLayers["#76f7d0"], paintLayer);
   assert.equal(project.colorLayers["#76f7d0"][0][0], true);
-  assert.equal(project.visibleLayers["#76f7d0"], false);
+  assert.deepEqual(project.visibleLayers["#76f7d0"], visibleLayer(false, false));
   assert.equal(project.layerTargets["#76f7d0"], "white");
 
   invertProjectPolarity(project);
@@ -270,7 +272,7 @@ test("share helpers produce Bluesky-ready defaults", () => {
 test("Bluesky helpers generate alt text and hashtag facets", () => {
   const project = {
     markersVisible: true,
-    visibleLayers: { "#76f7d0": true, "#ff86c8": false },
+    visibleLayers: { "#76f7d0": visibleLayer(), "#ff86c8": visibleLayer(false, false) },
     markers: [
       { label: "cat", color: "#76f7d0" },
       { label: "hidden", color: "#ff86c8" }
@@ -330,7 +332,7 @@ test("Bluesky post embeds qrxel before source input with marker alt text", async
       artBlob: new Blob(["art"], { type: "image/png" }),
       project: {
         markersVisible: true,
-        visibleLayers: { "#76f7d0": true, "#ff86c8": false },
+        visibleLayers: { "#76f7d0": visibleLayer(), "#ff86c8": visibleLayer(false, false) },
         markers: [
           { label: "cat", color: "#76f7d0" },
           { label: "hidden", color: "#ff86c8" }
@@ -443,8 +445,8 @@ test("SVG export preserves crisp module rectangles and quiet zone", () => {
       ]
     },
     visibleLayers: {
-      "#1f2937": true,
-      "#a8dadc": true
+      "#1f2937": visibleLayer(),
+      "#a8dadc": visibleLayer()
     },
     layerTargets: {
       "#1f2937": "white",
@@ -479,7 +481,7 @@ test("SVG export includes marker labels as overlay callouts", () => {
       ]
     },
     visibleLayers: {
-      "#76f7d0": true
+      "#76f7d0": visibleLayer()
     },
     layerTargets: {
       "#76f7d0": "white"
@@ -517,7 +519,7 @@ test("marker export follows marker and layer visibility", () => {
       ]
     },
     visibleLayers: {
-      "#76f7d0": false
+      "#76f7d0": visibleLayer(false, false)
     },
     layerTargets: {
       "#76f7d0": "white"
@@ -531,7 +533,7 @@ test("marker export follows marker and layer visibility", () => {
 
   assert.doesNotMatch(makeSvgString(project), /cat/);
 
-  project.visibleLayers["#76f7d0"] = true;
+  project.visibleLayers["#76f7d0"] = visibleLayer();
   assert.match(makeSvgString(project), /cat/);
 
   project.markersVisible = false;
@@ -561,8 +563,8 @@ test("hidden color layers are omitted from SVG export", () => {
       ]
     },
     visibleLayers: {
-      "#17172f": true,
-      "#76f7d0": false
+      "#17172f": visibleLayer(),
+      "#76f7d0": visibleLayer(false, false)
     },
     layerTargets: {
       "#17172f": "white",
@@ -574,6 +576,38 @@ test("hidden color layers are omitted from SVG export", () => {
   const svg = makeSvgString(project);
   assert.match(svg, /fill="#17172f"/);
   assert.doesNotMatch(svg, /fill="#76f7d0"/);
+});
+
+test("SVG export can hide one color layer side inferred from the matrix", () => {
+  const project = {
+    matrix: [
+      [true, false],
+      [false, false]
+    ],
+    baseLayer: [
+      [false, false],
+      [false, false]
+    ],
+    baseColor: "#17172f",
+    backgroundColor: "#ffffff",
+    colorLayers: {
+      "#76f7d0": [
+        [true, true],
+        [false, false]
+      ]
+    },
+    visibleLayers: {
+      "#76f7d0": visibleLayer(true, false)
+    },
+    layerTargets: {
+      "#76f7d0": "white"
+    },
+    quietZone: 4
+  };
+
+  const svg = makeSvgString(project);
+  assert.doesNotMatch(svg, /x="4" y="4" width="1" height="1" fill="#76f7d0"/);
+  assert.match(svg, /x="5" y="4" width="1" height="1" fill="#76f7d0"/);
 });
 
 test("overlapping color layers can occupy the same module", () => {
@@ -599,8 +633,8 @@ test("overlapping color layers can occupy the same module", () => {
       ]
     },
     visibleLayers: {
-      "#17172f": true,
-      "#76f7d0": true
+      "#17172f": visibleLayer(),
+      "#76f7d0": visibleLayer()
     },
     layerTargets: {
       "#17172f": "white",
@@ -634,7 +668,7 @@ test("base layer exports below paint layers", () => {
       ]
     },
     visibleLayers: {
-      "#76f7d0": true
+      "#76f7d0": visibleLayer()
     },
     layerTargets: {
       "#76f7d0": "white"

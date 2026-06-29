@@ -20,6 +20,7 @@ const palette = [
 const baseInk = "#17172f";
 const basePaper = "#fff8e8";
 const previewBackground = "#080913";
+const layerTargetKinds = ["white", "black"];
 const initialLayerTargets = Object.fromEntries(palette.map((item) => [item.color, "white"]));
 
 const html = `
@@ -295,6 +296,13 @@ function cloneColorLayers(colorLayers) {
   return Object.fromEntries(Object.entries(colorLayers).map(([color, layer]) => [color, cloneLayer(layer)]));
 }
 
+function cloneVisibleLayers(visibleLayers = {}) {
+  return Object.fromEntries(Object.entries(visibleLayers).map(([color, value]) => [
+    color,
+    { white: value?.white !== false, black: value?.black !== false }
+  ]));
+}
+
 function cloneMarkers(markers = []) {
   return markers.map((marker) => ({ ...marker }));
 }
@@ -320,6 +328,10 @@ function defaultLayerTargets() {
   return Object.fromEntries(paletteColors().map((color) => [color, "white"]));
 }
 
+function defaultVisibleLayers() {
+  return Object.fromEntries(paletteColors().map((color) => [color, { white: true, black: true }]));
+}
+
 function paletteColors() {
   return palette.map((item) => item.color);
 }
@@ -332,9 +344,7 @@ function ensureProjectLayers(project) {
   project.colorLayers = normalizeProjectColorLayers(project);
   project.layerTargets = normalizeLayerTargets(project.layerTargets);
   project.markers = normalizeMarkers(project.markers, project.matrix.length);
-  for (const color of paletteColors()) {
-    if (project.visibleLayers[color] == null) project.visibleLayers[color] = true;
-  }
+  project.visibleLayers = normalizeVisibleLayers(project.visibleLayers);
 }
 
 function normalizeMarkers(markers, dim) {
@@ -352,9 +362,25 @@ function normalizeMarkers(markers, dim) {
 }
 
 function normalizeProjectColorLayers(project) {
+  const dim = project.matrix.length;
+  const layers = defaultColorLayers(project);
+  for (const [color, value] of Object.entries(project.colorLayers || {})) {
+    if (!paletteColors().includes(color)) continue;
+    layers[color] = normalizeLayer(value, dim);
+  }
+  return layers;
+}
+
+function normalizeVisibleLayers(visibleLayers = {}) {
   return {
-    ...defaultColorLayers(project),
-    ...prunePaintLayers(normalizeColorLayers(project.colorLayers, project.matrix.length))
+    ...defaultVisibleLayers(),
+    ...Object.fromEntries(paletteColors().map((color) => {
+      const value = visibleLayers[color];
+      return [color, {
+        white: value?.white !== false,
+        black: value?.black !== false
+      }];
+    }))
   };
 }
 
@@ -375,22 +401,15 @@ function normalizeLayer(layer, dim) {
   return normalized;
 }
 
-function normalizeColorLayers(colorLayers, dim) {
-  const normalized = {};
-  for (const [color, layer] of Object.entries(colorLayers)) {
-    normalized[color] = normalizeLayer(layer, dim);
-  }
-  return normalized;
-}
-
-function prunePaintLayers(layers) {
-  const allowed = new Set(paletteColors());
-  return Object.fromEntries(Object.entries(layers).filter(([color]) => allowed.has(color)));
-}
-
-function isLayerVisible(color) {
+function isLayerVisible(color, target = layerTarget(color)) {
   if (!state.project?.visibleLayers) return true;
-  return state.project.visibleLayers[color] !== false;
+  const value = state.project.visibleLayers[color];
+  return value?.[target] !== false;
+}
+
+function isColorLayerVisible(color) {
+  const value = state.project?.visibleLayers?.[color];
+  return value?.white !== false || value?.black !== false;
 }
 
 function isBaseVisible() {
@@ -494,18 +513,24 @@ function renderLayers() {
   els.layers.append(base);
 
   for (const item of palette) {
-    const button = document.createElement("button");
-    button.className = "layer-chip";
-    button.type = "button";
-    button.title = `${isLayerVisible(item.color) ? "Hide" : "Show"} ${item.name} layer`;
-    button.setAttribute("aria-label", `${isLayerVisible(item.color) ? "Hide" : "Show"} ${item.name} layer`);
-    button.dataset.color = item.color;
-    button.style.setProperty("--swatch", item.color);
-    button.disabled = !hasProject();
-    button.classList.toggle("is-hidden", hasProject() && !isLayerVisible(item.color));
-    button.addEventListener("click", () => toggleLayer(item.color));
-    els.layers.append(button);
+    els.layers.append(layerButton(item));
   }
+}
+
+function layerButton(item) {
+  const mode = layerVisibilityMode(item.color);
+  const button = document.createElement("button");
+  button.className = "layer-chip";
+  button.type = "button";
+  button.title = `${item.name} visibility: ${mode}`;
+  button.setAttribute("aria-label", `${item.name} visibility: ${mode}`);
+  button.dataset.color = item.color;
+  button.dataset.mode = mode;
+  button.style.setProperty("--swatch", item.color);
+  button.disabled = !hasProject();
+  button.classList.toggle("is-hidden", hasProject() && mode === "none");
+  button.addEventListener("click", () => toggleLayer(item.color));
+  return button;
 }
 
 function selectColor(color) {
@@ -564,14 +589,33 @@ function toggleLayerTarget(color) {
   setStatus(`${palette.find((item) => item.color === color)?.name || "Color"} affects ${nextTarget} pixels.`);
 }
 
+function layerVisibilityMode(color) {
+  const value = state.project?.visibleLayers?.[color];
+  const white = value?.white !== false;
+  const black = value?.black !== false;
+  if (white && black) return "both";
+  if (white) return "white";
+  if (black) return "black";
+  return "none";
+}
+
+function nextLayerVisibility(mode) {
+  if (mode === "both") return { mode: "white", value: { white: true, black: false } };
+  if (mode === "white") return { mode: "black", value: { white: false, black: true } };
+  if (mode === "black") return { mode: "none", value: { white: false, black: false } };
+  return { mode: "both", value: { white: true, black: true } };
+}
+
 function toggleLayer(color) {
   if (!hasProject()) return;
   ensureProjectLayers(state.project);
-  state.project.visibleLayers[color] = state.project.visibleLayers[color] === false;
+  const next = nextLayerVisibility(layerVisibilityMode(color));
+  state.project.visibleLayers[color] = next.value;
   state.project.savedAt = new Date().toISOString();
   invalidateSharePayload();
   drawQr();
   renderLayers();
+  setStatus(`${palette.find((item) => item.color === color)?.name || "Color"} shows ${next.mode} edits.`);
 }
 
 function toggleBaseLayer() {
@@ -678,10 +722,9 @@ function drawQr() {
   }
 
   for (const color of orderedLayerColors()) {
-    if (color.toLowerCase() === backgroundColor.toLowerCase() || !isLayerVisible(color)) continue;
     const layer = state.project.colorLayers[color];
     if (!layer) continue;
-    drawLayer(color, layer, dim, quiet, cell, rect, backgroundColor);
+    drawLayer(color, layer, dim, quiet, cell, rect, backgroundColor, true);
   }
 
   if (isBaseVisible() && cell >= 7) {
@@ -707,12 +750,13 @@ function drawQr() {
   qrCtx.restore();
 }
 
-function drawLayer(color, layer, dim, quiet, cell, rect, backgroundColor = state.project.backgroundColor) {
-  if (!color || color.toLowerCase() === backgroundColor.toLowerCase()) return;
+function drawLayer(color, layer, dim, quiet, cell, rect, backgroundColor = state.project.backgroundColor, respectTargetVisibility = false) {
+  if (!color || !layer || color.toLowerCase() === backgroundColor.toLowerCase()) return;
   qrCtx.fillStyle = color;
   for (let y = 0; y < dim; y += 1) {
     for (let x = 0; x < dim; x += 1) {
-      if (layer[y]?.[x]) {
+      const target = cellVisualTarget({ x, y });
+      if (layer[y]?.[x] && (!respectTargetVisibility || isLayerVisible(color, target))) {
         qrCtx.fillRect(rect.x + (x + quiet) * cell, rect.y + (y + quiet) * cell, Math.ceil(cell), Math.ceil(cell));
       }
     }
@@ -775,7 +819,7 @@ function drawMarkers(rect, quiet, cell) {
 
 function visibleMarkers() {
   if (!markersVisible()) return [];
-  return (state.project.markers || []).filter((marker) => isLayerVisible(marker.color));
+  return (state.project.markers || []).filter((marker) => isColorLayerVisible(marker.color));
 }
 
 function markerTheme(backgroundColor, layerColor) {
@@ -874,7 +918,7 @@ function pushUndo() {
     layerTargets: { ...state.project.layerTargets },
     sourceInverted: Boolean(state.project.sourceInverted),
     backgroundColor: state.project.backgroundColor,
-    visibleLayers: { ...state.project.visibleLayers },
+    visibleLayers: cloneVisibleLayers(state.project.visibleLayers),
     markers: cloneMarkers(state.project.markers),
     markersVisible: markersVisible()
   });
@@ -887,9 +931,11 @@ function paintAt(point) {
   if (!cell || !hasProject()) return false;
   ensureProjectLayers(state.project);
   if (!cellMatchesLayerTarget(cell, state.activeColor)) return false;
+  const target = layerTarget(state.activeColor);
+  const layer = state.project.colorLayers[state.activeColor];
+  if (!layer) return false;
 
   if (state.activeTool === "erase") {
-    const layer = state.project.colorLayers[state.activeColor];
     if (!layer?.[cell.y]?.[cell.x]) return false;
     layer[cell.y][cell.x] = false;
     state.project.savedAt = new Date().toISOString();
@@ -898,9 +944,8 @@ function paintAt(point) {
     return true;
   }
 
-  const layer = state.project.colorLayers[state.activeColor];
   if (layer[cell.y][cell.x]) return false;
-  state.project.visibleLayers[state.activeColor] = true;
+  state.project.visibleLayers[state.activeColor][target] = true;
   layer[cell.y][cell.x] = true;
   state.project.savedAt = new Date().toISOString();
   state.didPaint = true;
@@ -914,8 +959,12 @@ function cellMatchesLayerTarget(cell, color) {
 }
 
 function cellIsVisuallyBlack(cell) {
-  const baseBit = Boolean(state.project.baseLayer[cell.y]?.[cell.x]);
-  return state.project.sourceInverted ? !baseBit : baseBit;
+  const matrixBit = Boolean(state.project.matrix[cell.y]?.[cell.x]);
+  return state.project.sourceInverted ? !matrixBit : matrixBit;
+}
+
+function cellVisualTarget(cell) {
+  return cellIsVisuallyBlack(cell) ? "black" : "white";
 }
 
 function distance(a, b) {
@@ -982,7 +1031,7 @@ function commitPendingMarker() {
       label: trimmed,
       color: state.activeColor
     });
-    state.project.visibleLayers[state.activeColor] = true;
+    state.project.visibleLayers[state.activeColor][layerTarget(state.activeColor)] = true;
     setStatus("Marker added.");
   }
   state.project.savedAt = new Date().toISOString();
@@ -1242,16 +1291,11 @@ function validateProject(project) {
       throw new Error("Project matrix is not valid.");
     }
   }
-  project.version = 3;
-  if (!("sourceThumbnail" in project)) project.sourceThumbnail = project.originalImage || null;
-  delete project.originalImage;
+  project.version = 5;
   if (!project.quietZone || !project.backgroundColor || !project.baseLayer || !project.baseColor || !project.colorLayers || !project.layerTargets || !project.visibleLayers || !("sourceThumbnail" in project) || !Array.isArray(project.markers) || typeof project.markersVisible !== "boolean") {
     throw new Error("Project file is not current.");
   }
   project.sourceInverted = Boolean(project.sourceInverted);
-  if (!project.sourceInverted && project.backgroundColor.toLowerCase() === "#ffffff") {
-    project.backgroundColor = basePaper;
-  }
   ensureProjectLayers(project);
 }
 
@@ -1267,7 +1311,7 @@ function resetColors() {
   state.project.markers = [];
   state.project.markersVisible = true;
   state.layerTargets = { ...state.project.layerTargets };
-  state.project.visibleLayers = Object.fromEntries(paletteColors().map((color) => [color, true]));
+  state.project.visibleLayers = defaultVisibleLayers();
   state.project.savedAt = new Date().toISOString();
   invalidateSharePayload();
   drawQr();
@@ -1504,7 +1548,7 @@ function restoreUndo(previous) {
   state.project.colorLayers = cloneColorLayers(previous.colorLayers);
   state.project.layerTargets = previous.layerTargets;
   state.layerTargets = { ...state.project.layerTargets };
-  state.project.visibleLayers = previous.visibleLayers;
+  state.project.visibleLayers = cloneVisibleLayers(previous.visibleLayers);
   state.project.markers = cloneMarkers(previous.markers);
   state.project.markersVisible = previous.markersVisible !== false;
   state.project.savedAt = new Date().toISOString();

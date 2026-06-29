@@ -158,8 +158,12 @@ function visibleMarkerLabels(project) {
   if (project?.markersVisible === false) return [];
   const visibleLayers = project?.visibleLayers || {};
   return (project?.markers || [])
-    .filter((marker) => marker?.label && visibleLayers[marker.color] !== false)
+    .filter((marker) => marker?.label && colorLayerVisible(visibleLayers[marker.color]))
     .map((marker) => marker.label.trim())
     .filter(Boolean)
     .slice(0, 8);
+}
+
+function colorLayerVisible(value) {
+  return value?.white !== false || value?.black !== false;
 }

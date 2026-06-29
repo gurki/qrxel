@@ -153,7 +153,7 @@ export function makeSvgString(project) {
 }
 
 function shouldDraw(project, color, backgroundColor) {
-  return Boolean(color && color.toLowerCase() !== backgroundColor.toLowerCase() && project.visibleLayers?.[color] !== false);
+  return Boolean(color && color.toLowerCase() !== backgroundColor.toLowerCase());
 }
 
 function makeProjectCanvas(project, size) {
@@ -226,7 +226,7 @@ function layerRects(project, quiet, backgroundColor) {
     if (!shouldDraw(project, color, backgroundColor)) continue;
     for (let y = 0; y < dim; y += 1) {
       for (let x = 0; x < dim; x += 1) {
-        if (layer[y]?.[x]) {
+        if (layer[y]?.[x] && layerVisible(project, color, cellVisualTarget(project, x, y))) {
           rects.push(`<rect x="${x + quiet}" y="${y + quiet}" width="1" height="1" fill="${color}"/>`);
         }
       }
@@ -253,12 +253,12 @@ function baseRects(project, quiet, backgroundColor) {
 }
 
 function drawLayer(ctx, color, layer, project, backgroundColor, quiet, scale) {
-  if (!color || color.toLowerCase() === backgroundColor.toLowerCase()) return;
+  if (!color || !layer || color.toLowerCase() === backgroundColor.toLowerCase()) return;
   const dim = project.matrix.length;
   ctx.fillStyle = color;
   for (let y = 0; y < dim; y += 1) {
     for (let x = 0; x < dim; x += 1) {
-      if (layer[y]?.[x]) {
+      if (layer[y]?.[x] && layerVisible(project, color, cellVisualTarget(project, x, y))) {
         ctx.fillRect((x + quiet) * scale, (y + quiet) * scale, scale, scale);
       }
     }
@@ -355,7 +355,7 @@ function projectMarkers(project) {
   return (project.markers || []).filter((marker) => (
     marker?.label &&
     marker?.color &&
-    project.visibleLayers?.[marker.color] !== false &&
+    colorLayerVisible(project, marker.color) &&
     Number.isFinite(marker.x) &&
     Number.isFinite(marker.y) &&
     marker.x >= 0 &&
@@ -439,7 +439,23 @@ function projectBaseColor(project) {
 }
 
 function projectLayerEntries(project) {
-  return Object.entries(project.colorLayers);
+  return Object.entries(project.colorLayers || {});
+}
+
+function layerVisible(project, color, target) {
+  const value = project.visibleLayers?.[color];
+  return value?.[target] !== false;
+}
+
+function colorLayerVisible(project, color) {
+  const value = project.visibleLayers?.[color];
+  return value?.white !== false || value?.black !== false;
+}
+
+function cellVisualTarget(project, x, y) {
+  const matrixBit = Boolean(project.matrix?.[y]?.[x]);
+  const visuallyBlack = project.sourceInverted ? !matrixBit : matrixBit;
+  return visuallyBlack ? "black" : "white";
 }
 
 export function projectFilename(project, extension, exportedAt = new Date()) {

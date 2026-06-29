@@ -4,8 +4,7 @@ export function serializeProject(project) {
   const dim = project.matrix.length;
   const serialized = {
     ...project,
-    version: 4,
-    sourceThumbnail: project.sourceThumbnail || project.originalImage || null,
+    version: 5,
     bitmapEncoding,
     dimension: dim,
     matrixBits: packLayer(project.matrix),
@@ -16,12 +15,13 @@ export function serializeProject(project) {
   delete serialized.matrix;
   delete serialized.baseLayer;
   delete serialized.colorLayers;
-  delete serialized.originalImage;
   return serialized;
 }
 
 export function deserializeProject(project) {
-  if (!project?.bitmapEncoding) return project;
+  if (!project?.bitmapEncoding) {
+    throw new Error("Project bitmap encoding is missing.");
+  }
   if (project.bitmapEncoding !== bitmapEncoding) {
     throw new Error("Project bitmap encoding is not supported.");
   }
@@ -32,9 +32,9 @@ export function deserializeProject(project) {
   const matrix = unpackLayer(project.matrixBits, dim);
   const deserialized = {
     ...project,
-    version: 3,
+    version: 5,
     matrix,
-    baseLayer: project.baseLayerBits ? unpackLayer(project.baseLayerBits, dim) : cloneLayer(matrix),
+    baseLayer: cloneLayer(matrix),
     colorLayers: Object.fromEntries(
       Object.entries(project.colorLayerBits || {}).map(([color, bits]) => [color, unpackLayer(bits, dim)])
     )
@@ -42,10 +42,7 @@ export function deserializeProject(project) {
   delete deserialized.bitmapEncoding;
   delete deserialized.dimension;
   delete deserialized.matrixBits;
-  delete deserialized.baseLayerBits;
   delete deserialized.colorLayerBits;
-  if (!("sourceThumbnail" in deserialized)) deserialized.sourceThumbnail = deserialized.originalImage || null;
-  delete deserialized.originalImage;
   return deserialized;
 }
 

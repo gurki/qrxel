@@ -403,7 +403,21 @@ h1 {
   position: absolute;
   inset: 6px;
   border: 2px solid var(--line-dark);
-  background: rgba(255, 255, 255, 0.42);
+  background: #fff8e8;
+}
+
+.layer-chip[data-mode="black"]::before {
+  border-color: #fff8e8;
+  background: #080913;
+}
+
+.layer-chip[data-mode="both"]::before {
+  border: 0;
+  background: var(--panel-2);
+}
+
+.layer-chip[data-mode="none"]::before {
+  background: #fff8e8;
 }
 
 .base-layer-chip::before {
@@ -411,7 +425,11 @@ h1 {
 }
 
 .layer-chip.is-hidden {
-  background: #555a72;
+  background: var(--swatch);
+}
+
+.base-layer-chip.is-hidden {
+  background: #fff8e8;
 }
 
 .layer-chip.is-hidden::after {
@@ -421,7 +439,7 @@ h1 {
   right: 6px;
   top: 50%;
   height: 3px;
-  background: #080913;
+  background: rgba(8, 9, 19, 0.82);
   transform: rotate(-25deg);
 }
 
