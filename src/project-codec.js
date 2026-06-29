@@ -1,6 +1,7 @@
 const bitmapEncoding = "base64-bits-v1";
 
-export function serializeProject(project) {
+export function serializeProject(project, options = {}) {
+  const includeSourceThumbnail = options.includeSourceThumbnail !== false;
   const dim = project.matrix.length;
   const serialized = {
     ...project,
@@ -15,6 +16,7 @@ export function serializeProject(project) {
   delete serialized.matrix;
   delete serialized.baseLayer;
   delete serialized.colorLayers;
+  if (!includeSourceThumbnail) serialized.sourceThumbnail = null;
   return serialized;
 }
 

@@ -12,3 +12,6 @@
 - Integrated direct Bluesky posting with a settings menu, app-password session handling, post preview, hashtag facets, qrxel-first image order, original-input attachment, and generated alt text that omits decoded QR content by default.
 - Added automated coverage for extraction, inversion, bitmap packing, export behavior, markers, filenames, Bluesky helper output, and Bluesky post image ordering.
 - Added README documentation with an example screenshot and this append-only devlog.
+- Made export and Bluesky posting visibility-aware, including original, inverted, layers-only, and source image variants that respect current layer states and omit empty artwork images.
+- Added a source-thumbnail privacy setting that can prevent thumbnails from being captured, saved locally, or embedded in project JSON exports.
+- Fixed Bluesky post preview rendering so omitted image variants disappear completely instead of showing blank placeholder slots.

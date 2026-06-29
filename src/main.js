@@ -3,8 +3,8 @@ import { extractQrMatrix, projectFromExtraction } from "./qr/extract.js";
 import { exportProjectJson, exportPng, exportSvg, prepareSharePayload } from "./qr/exporters.js";
 import { findQrCode } from "./qr/scan.js";
 import { invertProjectPolarity } from "./project.js";
-import { loadLastProject, saveLastProject } from "./storage.js";
-import { artworkAltText, clearBlueskySession, inputAltText, loadBlueskySession, loginBluesky, postQrxelToBluesky, shareCaption as blueskyCaption } from "./bluesky.js";
+import { loadEmbedSourceThumbnailSetting, loadLastProject, removeSavedProjectThumbnail, saveEmbedSourceThumbnailSetting, saveLastProject } from "./storage.js";
+import { invertedAltText, clearBlueskySession, inputAltText, layersAltText, loadBlueskySession, loginBluesky, originalAltText, postQrxelToBluesky, shareCaption as blueskyCaption } from "./bluesky.js";
 import { deserializeProject } from "./project-codec.js";
 
 const palette = [
@@ -111,6 +111,13 @@ const html = `
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
           </button>
         </div>
+        <div class="privacy-panel" aria-label="Privacy">
+          <p class="settings-label">Privacy</p>
+          <label class="settings-toggle">
+            <input id="embedSourceThumbnail" type="checkbox">
+            <span>Embed source thumbnail in projects</span>
+          </label>
+        </div>
         <div class="bluesky-panel" aria-label="Bluesky">
           <p class="settings-label">Bluesky</p>
         <input id="bskyHandle" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="handle.bsky.social" aria-label="Bluesky handle">
@@ -137,16 +144,26 @@ const html = `
         <div class="post-preview-images">
           <figure>
             <img id="postPreviewArt" alt="">
-            <figcaption>qrxel</figcaption>
+            <figcaption>Original</figcaption>
+          </figure>
+          <figure>
+            <img id="postPreviewInverted" alt="">
+            <figcaption>Inverted</figcaption>
+          </figure>
+          <figure>
+            <img id="postPreviewLayers" alt="">
+            <figcaption>Layers</figcaption>
           </figure>
           <figure>
             <img id="postPreviewInput" alt="">
-            <figcaption>Input QR</figcaption>
+            <figcaption>Source</figcaption>
           </figure>
         </div>
         <div class="post-preview-alt">
-          <p><strong>qrxel alt</strong><span id="postPreviewArtAlt"></span></p>
-          <p><strong>Input alt</strong><span id="postPreviewInputAlt"></span></p>
+          <p><strong>Original alt</strong><span id="postPreviewArtAlt"></span></p>
+          <p><strong>Inverted alt</strong><span id="postPreviewInvertedAlt"></span></p>
+          <p><strong>Layers alt</strong><span id="postPreviewLayersAlt"></span></p>
+          <p><strong>Source alt</strong><span id="postPreviewInputAlt"></span></p>
         </div>
         <div class="post-preview-actions">
           <button data-action="close-post-preview">Cancel</button>
@@ -196,6 +213,7 @@ const els = {
   bskyHandle: document.querySelector("#bskyHandle"),
   bskyPassword: document.querySelector("#bskyPassword"),
   bskyCaption: document.querySelector("#bskyCaption"),
+  embedSourceThumbnail: document.querySelector("#embedSourceThumbnail"),
   bskyLoginButton: document.querySelector('[data-action="bsky-login"]'),
   bskyPostButton: document.querySelector('[data-action="bsky-post"]'),
   bskyForgetButton: document.querySelector('[data-action="bsky-forget"]'),
@@ -203,8 +221,12 @@ const els = {
   postPreviewText: document.querySelector("#postPreviewText"),
   postPreviewInput: document.querySelector("#postPreviewInput"),
   postPreviewArt: document.querySelector("#postPreviewArt"),
+  postPreviewInverted: document.querySelector("#postPreviewInverted"),
+  postPreviewLayers: document.querySelector("#postPreviewLayers"),
   postPreviewInputAlt: document.querySelector("#postPreviewInputAlt"),
   postPreviewArtAlt: document.querySelector("#postPreviewArtAlt"),
+  postPreviewInvertedAlt: document.querySelector("#postPreviewInvertedAlt"),
+  postPreviewLayersAlt: document.querySelector("#postPreviewLayersAlt"),
   confirmBskyPostButton: document.querySelector('[data-action="confirm-bsky-post"]')
 };
 
@@ -234,6 +256,7 @@ const state = {
   sharePreparing: false,
   sharePrepareTimer: 0,
   bskySession: loadBlueskySession(),
+  embedSourceThumbnail: loadEmbedSourceThumbnailSetting(),
   postPreviewPayload: null,
   postPreviewUrls: []
 };
@@ -356,7 +379,8 @@ function normalizeMarkers(markers, dim) {
       x: Math.round(Number(marker.x)),
       y: Math.round(Number(marker.y)),
       label: String(marker.label || "").trim().slice(0, 48),
-      color: paletteColors().includes(marker.color) ? marker.color : fallbackColor
+      color: paletteColors().includes(marker.color) ? marker.color : fallbackColor,
+      target: marker.target === "black" ? "black" : "white"
     }))
     .filter((marker) => marker.label && marker.x >= 0 && marker.y >= 0 && marker.x < dim && marker.y < dim);
 }
@@ -463,6 +487,7 @@ function updateUi() {
   els.exportPngButton.disabled = !ready;
   els.exportProjectButton.disabled = !ready;
   els.saveButton.disabled = !ready;
+  els.embedSourceThumbnail.checked = state.embedSourceThumbnail;
   els.bskyPostButton.disabled = !ready;
   els.bskyForgetButton.disabled = !state.bskySession;
   els.bskyLoginButton.textContent = state.bskySession ? "Connected" : "Connect";
@@ -819,7 +844,7 @@ function drawMarkers(rect, quiet, cell) {
 
 function visibleMarkers() {
   if (!markersVisible()) return [];
-  return (state.project.markers || []).filter((marker) => isColorLayerVisible(marker.color));
+  return (state.project.markers || []).filter((marker) => isLayerVisible(marker.color, marker.target));
 }
 
 function markerTheme(backgroundColor, layerColor) {
@@ -1029,7 +1054,8 @@ function commitPendingMarker() {
       x: cell.x,
       y: cell.y,
       label: trimmed,
-      color: state.activeColor
+      color: state.activeColor,
+      target: layerTarget(state.activeColor)
     });
     state.project.visibleLayers[state.activeColor][layerTarget(state.activeColor)] = true;
     setStatus("Marker added.");
@@ -1041,7 +1067,8 @@ function commitPendingMarker() {
 }
 
 function markerAtCell(cell) {
-  return state.project.markers.find((marker) => marker.x === cell.x && marker.y === cell.y && marker.color === state.activeColor);
+  const target = layerTarget(state.activeColor);
+  return state.project.markers.find((marker) => marker.x === cell.x && marker.y === cell.y && marker.color === state.activeColor && marker.target === target);
 }
 
 function handlePointerDown(event) {
@@ -1174,7 +1201,7 @@ async function uploadImage(file) {
 async function extractFromCanvas(sourceName) {
   await setLoading("Reading QR modules...");
   const imageData = sourceCtx.getImageData(0, 0, els.sourceCanvas.width, els.sourceCanvas.height);
-  const sourceThumbnail = createSourceThumbnail();
+  const sourceThumbnail = state.embedSourceThumbnail ? createSourceThumbnail() : null;
   const code = findQrCode(imageData);
   if (!code) throw new Error("No QR code found.");
   await setLoading("Finding pixel grid...");
@@ -1394,7 +1421,8 @@ async function previewBlueskyPost() {
   }
   try {
     await setLoading("Preparing preview...");
-    const payload = state.sharePayload?.status === "ready" ? state.sharePayload : await prepareSharePayload(state.project);
+    const payload = await prepareSharePayload(state.project);
+    state.sharePayload = payload.status === "ready" ? payload : null;
     openPostPreview(payload);
     setStatus("Preview ready.");
   } catch (error) {
@@ -1409,12 +1437,11 @@ async function confirmBlueskyPost() {
   try {
     closePostPreview({ keepPayload: true });
     await setLoading("Posting to Bluesky...");
-    const payload = state.postPreviewPayload;
+    const payload = await prepareSharePayload(state.project);
     const posted = await postQrxelToBluesky({
       session: state.bskySession,
-      caption: payload.caption,
-      inputBlob: payload.inputBlob,
-      artBlob: payload.blob,
+      caption: state.postPreviewPayload.caption,
+      images: payload.images,
       project: state.project
     });
     state.bskySession = posted.session;
@@ -1432,16 +1459,32 @@ async function confirmBlueskyPost() {
 function openPostPreview(payload) {
   clearPostPreviewPayload();
   const caption = els.bskyCaption.value.trim() || blueskyCaption();
-  const inputUrl = URL.createObjectURL(payload.inputBlob);
-  const artUrl = URL.createObjectURL(payload.blob);
   state.postPreviewPayload = { ...payload, caption };
-  state.postPreviewUrls = [inputUrl, artUrl];
   els.postPreviewText.textContent = caption;
-  els.postPreviewInput.src = inputUrl;
-  els.postPreviewArt.src = artUrl;
-  els.postPreviewInputAlt.textContent = inputAltText();
-  els.postPreviewArtAlt.textContent = artworkAltText(state.project);
+  showPostPreviewImage("original", els.postPreviewArt, els.postPreviewArtAlt, () => originalAltText(state.project), payload.images);
+  showPostPreviewImage("inverted", els.postPreviewInverted, els.postPreviewInvertedAlt, () => invertedAltText(state.project), payload.images);
+  showPostPreviewImage("layers", els.postPreviewLayers, els.postPreviewLayersAlt, () => layersAltText(state.project), payload.images);
+  showPostPreviewImage("source", els.postPreviewInput, els.postPreviewInputAlt, inputAltText, payload.images);
   els.postPreviewOverlay.hidden = false;
+}
+
+function showPostPreviewImage(key, img, altEl, altText, images) {
+  const image = images.find((item) => item.key === key);
+  const figure = img.closest("figure");
+  const altRow = altEl.closest("p");
+  if (!image) {
+    img.removeAttribute("src");
+    altEl.textContent = "";
+    figure.hidden = true;
+    altRow.hidden = true;
+    return;
+  }
+  const url = URL.createObjectURL(image.blob);
+  state.postPreviewUrls.push(url);
+  img.src = url;
+  altEl.textContent = altText();
+  figure.hidden = false;
+  altRow.hidden = false;
 }
 
 function closePostPreview(options = {}) {
@@ -1455,6 +1498,8 @@ function clearPostPreviewPayload() {
   state.postPreviewPayload = null;
   els.postPreviewInput.removeAttribute("src");
   els.postPreviewArt.removeAttribute("src");
+  els.postPreviewInverted.removeAttribute("src");
+  els.postPreviewLayers.removeAttribute("src");
 }
 
 function forgetBluesky() {
@@ -1463,6 +1508,19 @@ function forgetBluesky() {
   els.bskyPassword.value = "";
   updateUi();
   setStatus("Bluesky forgotten.");
+}
+
+function setEmbedSourceThumbnail(enabled) {
+  state.embedSourceThumbnail = enabled;
+  saveEmbedSourceThumbnailSetting(enabled);
+  if (!enabled) {
+    if (hasProject()) state.project.sourceThumbnail = null;
+    removeSavedProjectThumbnail();
+    setStatus("Source thumbnails will not be embedded.");
+  } else {
+    setStatus("Source thumbnails enabled for new imports.");
+  }
+  updateUi();
 }
 
 function openSettings() {
@@ -1488,6 +1546,7 @@ function bindEvents() {
     if (event.key === "Escape" && !els.postPreviewOverlay.hidden) closePostPreview();
   });
   els.bskyLoginButton.addEventListener("click", connectBluesky);
+  els.embedSourceThumbnail.addEventListener("change", () => setEmbedSourceThumbnail(els.embedSourceThumbnail.checked));
   els.bskyPostButton.addEventListener("click", previewBlueskyPost);
   els.confirmBskyPostButton.addEventListener("click", confirmBlueskyPost);
   document.querySelectorAll('[data-action="close-post-preview"]').forEach((button) => {
@@ -1507,12 +1566,12 @@ function bindEvents() {
 
   els.saveButton.addEventListener("click", () => {
     if (!hasProject()) return;
-    saveLastProject(state.project);
+    saveLastProject(state.project, { includeSourceThumbnail: state.embedSourceThumbnail });
     setStatus("Saved on this device.");
   });
   els.exportSvgButton.addEventListener("click", () => exportSvg(state.project));
   els.exportPngButton.addEventListener("click", () => exportPng(state.project));
-  els.exportProjectButton.addEventListener("click", () => exportProjectJson(state.project));
+  els.exportProjectButton.addEventListener("click", () => exportProjectJson(state.project, { includeSourceThumbnail: state.embedSourceThumbnail }));
   els.resetButton.addEventListener("click", resetColors);
   els.undoButton.addEventListener("click", () => {
     restoreUndo(state.undoStack.pop());

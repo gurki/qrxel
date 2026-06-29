@@ -2,12 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import jsQR from "jsqr";
 import QRCode from "qrcode";
-import { makeSvgString, projectFilename, shareAltText, shareCaption, socialExportSize } from "../src/qr/exporters.js";
+import { makeSvgString, prepareSharePayload, projectFilename, shareAltText, shareCaption, socialExportSize, socialProjectVariant, socialVariantHasContent } from "../src/qr/exporters.js";
 import { extractQrMatrix, projectFromExtraction, scoreQrMatrix } from "../src/qr/extract.js";
 import { findQrCode } from "../src/qr/scan.js";
 import { invertProjectPolarity } from "../src/project.js";
-import { artworkAltText, inputAltText, postQrxelToBluesky, tagFacets } from "../src/bluesky.js";
+import { artworkAltText, inputAltText, invertedAltText, layersAltText, originalAltText, postQrxelToBluesky, tagFacets } from "../src/bluesky.js";
 import { deserializeProject, packLayer, serializeProject, unpackLayer } from "../src/project-codec.js";
+import { loadEmbedSourceThumbnailSetting, removeSavedProjectThumbnail, saveEmbedSourceThumbnailSetting, saveLastProject } from "../src/storage.js";
 
 function matrixFromSymbol(symbol) {
   const dim = symbol.modules.size;
@@ -109,6 +110,63 @@ function visibleLayer(white = true, black = true) {
   return { white, black };
 }
 
+async function withFakeCanvas(callback) {
+  const originalDocument = globalThis.document;
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: {
+      createElement: (tag) => {
+        assert.equal(tag, "canvas");
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            imageSmoothingEnabled: false,
+            fillStyle: "",
+            fillRect() {},
+            save() {},
+            restore() {}
+          }),
+          toBlob: (resolve, type) => resolve(new Blob(["png"], { type }))
+        };
+      }
+    }
+  });
+
+  try {
+    return await callback();
+  } finally {
+    if (originalDocument) {
+      Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument });
+    } else {
+      delete globalThis.document;
+    }
+  }
+}
+
+async function withMockLocalStorage(callback) {
+  const originalLocalStorage = globalThis.localStorage;
+  const store = new Map();
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => store.get(key) || null,
+      setItem: (key, value) => store.set(key, value),
+      removeItem: (key) => store.delete(key)
+    }
+  });
+
+  try {
+    return await callback(store);
+  } finally {
+    if (originalLocalStorage) {
+      Object.defineProperty(globalThis, "localStorage", { configurable: true, value: originalLocalStorage });
+    } else {
+      delete globalThis.localStorage;
+    }
+  }
+}
+
 test("Project keeps the QR matrix immutable from overlapping color layers", () => {
   const symbol = QRCode.create("https://example.com", { errorCorrectionLevel: "M" });
   const matrix = matrixFromSymbol(symbol);
@@ -182,10 +240,18 @@ test("project codec stores bitmap layers as compact base64 bits", () => {
     markers: [],
     markersVisible: true,
     quietZone: 4,
-    sourceThumbnail: null
+    sourceThumbnail: {
+      kind: "source-thumbnail",
+      mimeType: "image/jpeg",
+      width: 12,
+      height: 12,
+      dataUrl: "data:image/jpeg;base64,abc123",
+      capturedAt: "2026-06-29T00:00:00.000Z"
+    }
   };
 
   const serialized = serializeProject(project);
+  const privateSerialized = serializeProject(project, { includeSourceThumbnail: false });
   const restored = deserializeProject(serialized);
 
   assert.equal(serialized.bitmapEncoding, "base64-bits-v1");
@@ -194,9 +260,54 @@ test("project codec stores bitmap layers as compact base64 bits", () => {
   assert.equal("baseLayer" in serialized, false);
   assert.equal("colorLayers" in serialized, false);
   assert.equal("sourceThumbnail" in serialized, true);
+  assert.deepEqual(serialized.sourceThumbnail, project.sourceThumbnail);
+  assert.equal(privateSerialized.sourceThumbnail, null);
   assert.deepEqual(restored.matrix, project.matrix);
   assert.deepEqual(restored.baseLayer, project.baseLayer);
   assert.deepEqual(restored.colorLayers, project.colorLayers);
+  assert.deepEqual(restored.visibleLayers, project.visibleLayers);
+});
+
+test("thumbnail privacy setting persists and sanitizes saved project data", async () => {
+  await withMockLocalStorage(() => {
+    const project = {
+      version: 5,
+      paletteVersion: 2,
+      matrix: [
+        [true, false],
+        [false, true]
+      ],
+      baseLayer: [
+        [true, false],
+        [false, true]
+      ],
+      baseColor: "#17172f",
+      backgroundColor: "#ffffff",
+      colorLayers: {},
+      visibleLayers: {},
+      layerTargets: {},
+      markers: [],
+      markersVisible: true,
+      quietZone: 4,
+      sourceThumbnail: {
+        kind: "source-thumbnail",
+        mimeType: "image/jpeg",
+        width: 12,
+        height: 12,
+        dataUrl: "data:image/jpeg;base64,abc123",
+        capturedAt: "2026-06-29T00:00:00.000Z"
+      }
+    };
+
+    assert.equal(loadEmbedSourceThumbnailSetting(), true);
+    saveEmbedSourceThumbnailSetting(false);
+    assert.equal(loadEmbedSourceThumbnailSetting(), false);
+
+    saveLastProject(project);
+    removeSavedProjectThumbnail();
+    const saved = JSON.parse(localStorage.getItem("qrxel:last-project-v1"));
+    assert.equal(saved.sourceThumbnail, null);
+  });
 });
 
 test("project codec derives base layer from matrix bits", () => {
@@ -274,7 +385,8 @@ test("Bluesky helpers generate alt text and hashtag facets", () => {
     markersVisible: true,
     visibleLayers: { "#76f7d0": visibleLayer(), "#ff86c8": visibleLayer(false, false) },
     markers: [
-      { label: "cat", color: "#76f7d0" },
+      { label: "cat", color: "#76f7d0", target: "white" },
+      { label: "moon", color: "#76f7d0", target: "black" },
       { label: "hidden", color: "#ff86c8" }
     ]
   };
@@ -282,11 +394,18 @@ test("Bluesky helpers generate alt text and hashtag facets", () => {
 
   assert.equal(inputAltText(), "A crisp black-and-white QR code used as the source for a qrxel artwork.");
   assert.match(artworkAltText(project), /cat/);
+  assert.match(artworkAltText(project), /moon/);
+  assert.match(originalAltText(project), /cat/);
+  assert.doesNotMatch(originalAltText(project), /moon/);
+  assert.match(invertedAltText(project), /moon/);
+  assert.doesNotMatch(invertedAltText(project), /cat/);
+  assert.match(layersAltText(project), /cat/);
+  assert.match(layersAltText(project), /moon/);
   assert.doesNotMatch(artworkAltText(project), /hidden/);
   assert.deepEqual(facets[0].features[0], { $type: "app.bsky.richtext.facet#tag", tag: "qrxel" });
 });
 
-test("Bluesky post embeds qrxel before source input with marker alt text", async () => {
+test("Bluesky post embeds original, inverted, layers, and source images with marker alt text", async () => {
   const originalFetch = globalThis.fetch;
   const originalLocalStorage = globalThis.localStorage;
   const store = new Map();
@@ -308,10 +427,11 @@ test("Bluesky post embeds qrxel before source input with marker alt text", async
     }
     if (url.endsWith("/xrpc/com.atproto.repo.uploadBlob")) {
       uploadCount += 1;
+      const links = ["original-blob", "inverted-blob", "layers-blob", "source-blob"];
       return jsonResponse({
         blob: {
           $type: "blob",
-          ref: { $link: uploadCount === 1 ? "artwork-blob" : "input-blob" },
+          ref: { $link: links[uploadCount - 1] },
           mimeType: "image/png",
           size: 12
         }
@@ -328,13 +448,18 @@ test("Bluesky post embeds qrxel before source input with marker alt text", async
     await postQrxelToBluesky({
       session: { accessJwt: "old-access", refreshJwt: "old-refresh" },
       caption: "I made a #qrxel",
-      inputBlob: new Blob(["input"], { type: "image/png" }),
-      artBlob: new Blob(["art"], { type: "image/png" }),
+      images: [
+        { key: "original", blob: new Blob(["original"], { type: "image/png" }) },
+        { key: "inverted", blob: new Blob(["inverted"], { type: "image/png" }) },
+        { key: "layers", blob: new Blob(["layers"], { type: "image/png" }) },
+        { key: "source", blob: new Blob(["source"], { type: "image/png" }) }
+      ],
       project: {
         markersVisible: true,
         visibleLayers: { "#76f7d0": visibleLayer(), "#ff86c8": visibleLayer(false, false) },
         markers: [
-          { label: "cat", color: "#76f7d0" },
+          { label: "cat", color: "#76f7d0", target: "white" },
+          { label: "moon", color: "#76f7d0", target: "black" },
           { label: "hidden", color: "#ff86c8" }
         ]
       }
@@ -349,11 +474,222 @@ test("Bluesky post embeds qrxel before source input with marker alt text", async
   }
 
   const images = postedBody.record.embed.images;
-  assert.equal(images[0].image.ref.$link, "artwork-blob");
+  assert.equal(images[0].image.ref.$link, "original-blob");
   assert.match(images[0].alt, /cat/);
+  assert.doesNotMatch(images[0].alt, /moon/);
   assert.doesNotMatch(images[0].alt, /hidden/);
-  assert.equal(images[1].image.ref.$link, "input-blob");
-  assert.equal(images[1].alt, inputAltText());
+  assert.equal(images[1].image.ref.$link, "inverted-blob");
+  assert.match(images[1].alt, /black in the source QR code/);
+  assert.match(images[1].alt, /moon/);
+  assert.doesNotMatch(images[1].alt, /cat/);
+  assert.equal(images[2].image.ref.$link, "layers-blob");
+  assert.match(images[2].alt, /all painted color layers/);
+  assert.match(images[2].alt, /cat/);
+  assert.match(images[2].alt, /moon/);
+  assert.equal(images[3].image.ref.$link, "source-blob");
+  assert.equal(images[3].alt, inputAltText());
+});
+
+test("social variants honor current layer visibility and matrix choices", () => {
+  const project = {
+    matrix: [
+      [true, false],
+      [false, true]
+    ],
+    baseLayer: [
+      [true, false],
+      [false, true]
+    ],
+    baseColor: "#17172f",
+    backgroundColor: "#fff8e8",
+    colorLayers: {
+      "#76f7d0": [
+        [true, true],
+        [false, false]
+      ],
+      "#ff86c8": [
+        [true, true],
+        [false, false]
+      ],
+      "#ffd166": [
+        [true, true],
+        [false, false]
+      ],
+      "#8ea1ff": [
+        [true, true],
+        [false, false]
+      ]
+    },
+    visibleLayers: {
+      "#76f7d0": visibleLayer(true, false),
+      "#ff86c8": visibleLayer(false, true),
+      "#ffd166": visibleLayer(true, true),
+      "#8ea1ff": visibleLayer(false, false)
+    },
+    layerTargets: {
+      "#76f7d0": "white",
+      "#ff86c8": "white",
+      "#ffd166": "white",
+      "#8ea1ff": "white"
+    },
+    markers: [
+      { id: "marker-1", x: 1, y: 0, label: "white cat", color: "#76f7d0", target: "white" },
+      { id: "marker-2", x: 0, y: 0, label: "black moon", color: "#ff86c8", target: "black" },
+      { id: "marker-3", x: 1, y: 0, label: "both sun", color: "#ffd166", target: "white" },
+      { id: "marker-4", x: 0, y: 0, label: "hidden", color: "#8ea1ff", target: "white" }
+    ],
+    markersVisible: true,
+    quietZone: 4
+  };
+
+  const originalSvg = makeSvgString(socialProjectVariant(project, "original"));
+  assert.match(originalSvg, /fill="#17172f"/);
+  assert.match(originalSvg, /x="5" y="4" width="1" height="1" fill="#76f7d0"/);
+  assert.doesNotMatch(originalSvg, /x="4" y="4" width="1" height="1" fill="#76f7d0"/);
+  assert.doesNotMatch(originalSvg, /fill="#ff86c8"/);
+  assert.match(originalSvg, /x="5" y="4" width="1" height="1" fill="#ffd166"/);
+  assert.doesNotMatch(originalSvg, /x="4" y="4" width="1" height="1" fill="#ffd166"/);
+  assert.doesNotMatch(originalSvg, /fill="#8ea1ff"/);
+  assert.match(originalSvg, /white cat/);
+  assert.match(originalSvg, /both sun/);
+  assert.doesNotMatch(originalSvg, /black moon/);
+  assert.doesNotMatch(originalSvg, /hidden/);
+
+  const invertedSvg = makeSvgString(socialProjectVariant(project, "inverted"));
+  assert.match(invertedSvg, /fill="#fff8e8"/);
+  assert.doesNotMatch(invertedSvg, /fill="#76f7d0"/);
+  assert.match(invertedSvg, /x="4" y="4" width="1" height="1" fill="#ff86c8"/);
+  assert.doesNotMatch(invertedSvg, /x="5" y="4" width="1" height="1" fill="#ff86c8"/);
+  assert.match(invertedSvg, /x="4" y="4" width="1" height="1" fill="#ffd166"/);
+  assert.doesNotMatch(invertedSvg, /x="5" y="4" width="1" height="1" fill="#ffd166"/);
+  assert.doesNotMatch(invertedSvg, /fill="#8ea1ff"/);
+  assert.match(invertedSvg, /black moon/);
+  assert.doesNotMatch(invertedSvg, /white cat/);
+  assert.doesNotMatch(invertedSvg, /both sun/);
+
+  const layersSvg = makeSvgString(socialProjectVariant(project, "layers"));
+  assert.match(layersSvg, /<rect width="100%" height="100%" fill="#080913"\/>/);
+  assert.doesNotMatch(layersSvg, /fill="#17172f"/);
+  assert.match(layersSvg, /x="5" y="4" width="1" height="1" fill="#76f7d0"/);
+  assert.doesNotMatch(layersSvg, /x="4" y="4" width="1" height="1" fill="#76f7d0"/);
+  assert.match(layersSvg, /x="4" y="4" width="1" height="1" fill="#ff86c8"/);
+  assert.doesNotMatch(layersSvg, /x="5" y="4" width="1" height="1" fill="#ff86c8"/);
+  assert.match(layersSvg, /x="4" y="4" width="1" height="1" fill="#ffd166"/);
+  assert.match(layersSvg, /x="5" y="4" width="1" height="1" fill="#ffd166"/);
+  assert.doesNotMatch(layersSvg, /fill="#8ea1ff"/);
+  assert.match(layersSvg, /white cat/);
+  assert.match(layersSvg, /black moon/);
+  assert.match(layersSvg, /both sun/);
+  assert.doesNotMatch(layersSvg, /hidden/);
+});
+
+test("social variants with no visible artwork content can be omitted", () => {
+  const project = {
+    matrix: [
+      [true, false],
+      [false, true]
+    ],
+    baseLayer: [
+      [true, false],
+      [false, true]
+    ],
+    baseColor: "#17172f",
+    backgroundColor: "#fff8e8",
+    colorLayers: {
+      "#76f7d0": [
+        [false, true],
+        [false, false]
+      ],
+      "#ff86c8": [
+        [true, false],
+        [false, false]
+      ],
+      "#8ea1ff": [
+        [true, true],
+        [false, false]
+      ]
+    },
+    visibleLayers: {
+      "#76f7d0": visibleLayer(true, false),
+      "#ff86c8": visibleLayer(false, false),
+      "#8ea1ff": visibleLayer(false, false)
+    },
+    layerTargets: {
+      "#76f7d0": "white",
+      "#ff86c8": "white",
+      "#8ea1ff": "white"
+    },
+    markers: [
+      { id: "marker-1", x: 0, y: 0, label: "hidden marker", color: "#8ea1ff", target: "black" }
+    ],
+    markersVisible: true,
+    quietZone: 4
+  };
+
+  assert.equal(socialVariantHasContent(project, "original"), true);
+  assert.equal(socialVariantHasContent(project, "inverted"), false);
+  assert.equal(socialVariantHasContent(project, "layers"), true);
+  assert.equal(socialVariantHasContent(project, "source"), true);
+
+  project.visibleLayers["#ff86c8"] = visibleLayer(false, true);
+  assert.equal(socialVariantHasContent(project, "inverted"), true);
+
+  project.visibleLayers["#ff86c8"] = visibleLayer(false, false);
+  project.visibleLayers["#8ea1ff"] = visibleLayer(false, true);
+  assert.equal(socialVariantHasContent(project, "inverted"), true);
+});
+
+test("share payload omits social images without visible artwork content", async () => {
+  const project = {
+    matrix: [
+      [true, false],
+      [false, true]
+    ],
+    baseLayer: [
+      [true, false],
+      [false, true]
+    ],
+    baseColor: "#17172f",
+    backgroundColor: "#fff8e8",
+    colorLayers: {
+      "#76f7d0": [
+        [false, true],
+        [false, false]
+      ],
+      "#ff86c8": [
+        [true, false],
+        [false, false]
+      ]
+    },
+    visibleLayers: {
+      "#76f7d0": visibleLayer(true, false),
+      "#ff86c8": visibleLayer(false, false)
+    },
+    layerTargets: {
+      "#76f7d0": "white",
+      "#ff86c8": "white"
+    },
+    markers: [],
+    markersVisible: true,
+    quietZone: 4,
+    decodedText: "https://example.com/share",
+    sourceName: "share.png"
+  };
+
+  await withFakeCanvas(async () => {
+    const originalOnly = await prepareSharePayload(project, new Date("2026-06-29T03:04:05.000Z"));
+    assert.deepEqual(originalOnly.images.map((image) => image.key), ["original", "layers", "source"]);
+    assert.deepEqual(originalOnly.files.map((file) => file.name), [
+      "qrxel-20260629-030405z-example-com-share-original.png",
+      "qrxel-20260629-030405z-example-com-share-layers.png",
+      "qrxel-20260629-030405z-example-com-share-source.png"
+    ]);
+    assert.equal(originalOnly.invertedBlob, null);
+
+    project.visibleLayers["#ff86c8"] = visibleLayer(false, true);
+    const withInverted = await prepareSharePayload(project, new Date("2026-06-29T03:04:05.000Z"));
+    assert.deepEqual(withInverted.images.map((image) => image.key), ["original", "inverted", "layers", "source"]);
+  });
 });
 
 test("jsQR plus sampler extracts an exact generated module matrix", () => {
@@ -525,19 +861,67 @@ test("marker export follows marker and layer visibility", () => {
       "#76f7d0": "white"
     },
     markers: [
-      { id: "marker-1", x: 0, y: 0, label: "cat", color: "#76f7d0" }
+      { id: "marker-1", x: 0, y: 0, label: "cat", color: "#76f7d0", target: "white" },
+      { id: "marker-2", x: 1, y: 1, label: "moon", color: "#76f7d0", target: "black" }
     ],
     markersVisible: true,
     quietZone: 4
   };
 
   assert.doesNotMatch(makeSvgString(project), /cat/);
+  assert.doesNotMatch(makeSvgString(project), /moon/);
 
-  project.visibleLayers["#76f7d0"] = visibleLayer();
+  project.visibleLayers["#76f7d0"] = visibleLayer(true, false);
   assert.match(makeSvgString(project), /cat/);
+  assert.doesNotMatch(makeSvgString(project), /moon/);
+
+  project.visibleLayers["#76f7d0"] = visibleLayer(false, true);
+  assert.doesNotMatch(makeSvgString(project), /cat/);
+  assert.match(makeSvgString(project), /moon/);
 
   project.markersVisible = false;
-  assert.doesNotMatch(makeSvgString(project), /cat/);
+  assert.doesNotMatch(makeSvgString(project), /moon/);
+});
+
+test("social inverted export uses black-side markers", () => {
+  const project = {
+    matrix: [
+      [true, false],
+      [false, true]
+    ],
+    baseLayer: [
+      [true, false],
+      [false, true]
+    ],
+    baseColor: "#17172f",
+    backgroundColor: "#fff8e8",
+    colorLayers: {
+      "#76f7d0": [
+        [true, true],
+        [false, false]
+      ]
+    },
+    visibleLayers: {
+      "#76f7d0": visibleLayer()
+    },
+    layerTargets: {
+      "#76f7d0": "white"
+    },
+    markers: [
+      { id: "marker-1", x: 1, y: 0, label: "cat", color: "#76f7d0", target: "white" },
+      { id: "marker-2", x: 0, y: 0, label: "moon", color: "#76f7d0", target: "black" }
+    ],
+    markersVisible: true,
+    quietZone: 4
+  };
+
+  const originalSvg = makeSvgString(socialProjectVariant(project, "original"));
+  assert.match(originalSvg, /cat/);
+  assert.doesNotMatch(originalSvg, /moon/);
+
+  const invertedSvg = makeSvgString(socialProjectVariant(project, "inverted"));
+  assert.match(invertedSvg, /moon/);
+  assert.doesNotMatch(invertedSvg, /cat/);
 });
 
 test("hidden color layers are omitted from SVG export", () => {

@@ -4,11 +4,11 @@ const previewBackground = "#080913";
 const socialPngSize = 1200;
 const socialPngMaxBytes = 2 * 1024 * 1024;
 
-export function exportProjectJson(project) {
+export function exportProjectJson(project, options = {}) {
   if (!project) return;
   const exportedAt = new Date();
   downloadBlob(
-    new Blob([JSON.stringify(serializeProject({ ...project, savedAt: exportedAt.toISOString() }), null, 2)], { type: "application/json" }),
+    new Blob([JSON.stringify(serializeProject({ ...project, savedAt: exportedAt.toISOString() }, options), null, 2)], { type: "application/json" }),
     projectFilename(project, "json", exportedAt)
   );
 }
@@ -35,39 +35,20 @@ export function exportSvg(project) {
   downloadBlob(new Blob([svg], { type: "image/svg+xml" }), projectFilename(project, "svg"));
 }
 
-export function exportPng(project) {
+export async function exportPng(project) {
   if (!project) return;
-  const dim = project.matrix.length;
-  const quiet = project.quietZone;
-  const total = dim + quiet * 2;
-  const scale = Math.max(8, Math.floor(2600 / total));
-  const backgroundColor = exportBackgroundColor(project);
-  const canvas = document.createElement("canvas");
-  canvas.width = total * scale;
-  canvas.height = total * scale;
-  const ctx = canvas.getContext("2d", { alpha: false });
-
-  ctx.fillStyle = backgroundColor;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  if (project.baseVisible !== false) {
-    drawLayer(ctx, projectBaseColor(project), projectBaseLayer(project), project, backgroundColor, quiet, scale);
+  const exportedAt = new Date();
+  const payload = await prepareSharePayload(project, exportedAt);
+  for (const image of payload.images) {
+    downloadBlob(image.blob, projectVariantFilename(project, image.key, "png", exportedAt));
   }
-  for (const [color, layer] of projectLayerEntries(project)) {
-    if (!shouldDraw(project, color, backgroundColor)) continue;
-    drawLayer(ctx, color, layer, project, backgroundColor, quiet, scale);
-  }
-  drawMarkersToContext(ctx, project, quiet, scale);
-
-  canvas.toBlob((blob) => {
-    if (blob) downloadBlob(blob, projectFilename(project, "png"));
-  }, "image/png");
 }
 
-export async function makeSocialPngBlob(project) {
-  const canvas = makeProjectCanvas(project, socialPngSize);
+export async function makeSocialPngBlob(project, variant = "original") {
+  const canvas = makeProjectCanvas(socialProjectVariant(project, variant), socialPngSize);
   let blob = await canvasToBlob(canvas, "image/png");
   if (blob.size > socialPngMaxBytes) {
-    const smallerCanvas = makeProjectCanvas(project, 960);
+    const smallerCanvas = makeProjectCanvas(socialProjectVariant(project, variant), 960);
     blob = await canvasToBlob(smallerCanvas, "image/png");
   }
   return blob;
@@ -77,19 +58,26 @@ export async function makeInputPngBlob(project) {
   return canvasToBlob(makeProjectCanvas(inputOnlyProject(project), socialPngSize), "image/png");
 }
 
-export async function prepareSharePayload(project) {
+export async function prepareSharePayload(project, exportedAt = new Date()) {
   if (!project) return { status: "missing-project" };
-  const blob = await makeSocialPngBlob(project);
   const inputBlob = await makeInputPngBlob(project);
-  const artFile = new File([blob], projectVariantFilename(project, "qrxel", "png"), { type: "image/png" });
-  const inputFile = new File([inputBlob], projectVariantFilename(project, "input", "png"), { type: "image/png" });
+  const imageSpecs = [];
+  for (const key of ["original", "inverted", "layers"]) {
+    if (socialVariantHasContent(project, key)) {
+      imageSpecs.push({ key, blob: await makeSocialPngBlob(project, key) });
+    }
+  }
+  imageSpecs.push({ key: "source", blob: inputBlob });
+  const images = imageSpecs.map(({ key, blob }) => socialImage(key, blob, project, exportedAt));
   return {
     status: "ready",
-    blob,
+    blob: images[0]?.blob || inputBlob,
     inputBlob,
-    artFile,
-    inputFile,
-    files: [artFile, inputFile],
+    originalBlob: images.find((image) => image.key === "original")?.blob || null,
+    invertedBlob: images.find((image) => image.key === "inverted")?.blob || null,
+    layersBlob: images.find((image) => image.key === "layers")?.blob || null,
+    images,
+    files: images.map((image) => image.file),
     text: shareCaption(project),
     altText: shareAltText(project)
   };
@@ -99,33 +87,32 @@ export async function shareQrxel(project, preparedPayload = null) {
   if (!project) return { status: "missing-project" };
   const payload = preparedPayload || await prepareSharePayload(project);
   if (payload.status !== "ready") return payload;
-  const { blob, inputBlob, artFile, inputFile, text } = payload;
-  const preferredFiles = [artFile, inputFile];
+  const { images, text } = payload;
+  const preferredFiles = images.map((image) => image.file);
   const preferredShare = { title: "qrxel", text, files: preferredFiles };
 
   if (navigator.canShare?.(preferredShare)) {
     try {
       await navigator.share(preferredShare);
-      return { status: "shared", blob, inputBlob };
+      return { status: "shared", images };
     } catch (error) {
-      if (error?.name === "AbortError") return { status: "cancelled", blob, inputBlob };
+      if (error?.name === "AbortError") return { status: "cancelled", images };
     }
   }
 
-  const singleShare = { title: "qrxel", text, files: [artFile] };
+  const singleShare = { title: "qrxel", text, files: [images[0].file] };
   if (navigator.canShare?.(singleShare)) {
     try {
       await navigator.share(singleShare);
-      return { status: "shared", blob, inputBlob };
+      return { status: "shared", images };
     } catch (error) {
-      if (error?.name === "AbortError") return { status: "cancelled", blob, inputBlob };
+      if (error?.name === "AbortError") return { status: "cancelled", images };
     }
   }
 
-  downloadBlob(inputBlob, projectVariantFilename(project, "input", "png"));
-  downloadBlob(blob, projectVariantFilename(project, "qrxel", "png"));
+  for (const image of images) downloadBlob(image.blob, image.file.name);
   await copyText(text);
-  return { status: "fallback", blob, inputBlob };
+  return { status: "fallback", images };
 }
 
 export function shareCaption() {
@@ -174,6 +161,62 @@ function inputOnlyProject(project) {
     visibleLayers: {},
     markers: [],
     markersVisible: false
+  };
+}
+
+export function socialProjectVariant(project, variant) {
+  if (variant === "source") return inputOnlyProject(project);
+  if (variant === "layers") {
+    return {
+      ...project,
+      baseVisible: false,
+      visibleLayers: visibleLayersFor(project, {
+        white: (color) => layerVisible(project, color, "white"),
+        black: (color) => layerVisible(project, color, "black")
+      })
+    };
+  }
+  const markerTarget = variant === "inverted" ? "black" : "white";
+  const sourceInverted = variant === "inverted" ? !project.sourceInverted : project.sourceInverted;
+  return {
+    ...project,
+    baseVisible: true,
+    sourceInverted,
+    backgroundColor: variant === "inverted" ? project.baseColor : project.backgroundColor,
+    baseColor: variant === "inverted" ? project.backgroundColor : project.baseColor,
+    markers: (project.markers || [])
+      .filter((marker) => (marker.target || "white") === markerTarget)
+      .map((marker) => ({ ...marker, target: "white" })),
+    visibleLayers: visibleLayersFor(project, {
+      white: (color) => layerVisible(project, color, markerTarget),
+      black: () => false
+    })
+  };
+}
+
+export function socialVariantHasContent(project, variant) {
+  if (variant === "source") return true;
+  const variantProject = socialProjectVariant(project, variant);
+  return hasVisiblePaint(variantProject) || projectMarkers(variantProject).length > 0;
+}
+
+function visibleLayersFor(project, value) {
+  return Object.fromEntries(
+    Object.keys(project.colorLayers || {}).map((color) => [
+      color,
+      {
+        white: typeof value.white === "function" ? value.white(color) : value.white,
+        black: typeof value.black === "function" ? value.black(color) : value.black
+      }
+    ])
+  );
+}
+
+function socialImage(key, blob, project, exportedAt) {
+  return {
+    key,
+    blob,
+    file: new File([blob], projectVariantFilename(project, key, "png", exportedAt), { type: "image/png" })
   };
 }
 
@@ -233,6 +276,22 @@ function layerRects(project, quiet, backgroundColor) {
     }
   }
   return rects;
+}
+
+function hasVisiblePaint(project) {
+  const backgroundColor = exportBackgroundColor(project);
+  const dim = project.matrix.length;
+  for (const [color, layer] of projectLayerEntries(project)) {
+    if (!shouldDraw(project, color, backgroundColor)) continue;
+    for (let y = 0; y < dim; y += 1) {
+      for (let x = 0; x < dim; x += 1) {
+        if (layer[y]?.[x] && layerVisible(project, color, cellVisualTarget(project, x, y))) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 function baseRects(project, quiet, backgroundColor) {
@@ -355,7 +414,7 @@ function projectMarkers(project) {
   return (project.markers || []).filter((marker) => (
     marker?.label &&
     marker?.color &&
-    colorLayerVisible(project, marker.color) &&
+    layerVisible(project, marker.color, marker.target || "white") &&
     Number.isFinite(marker.x) &&
     Number.isFinite(marker.y) &&
     marker.x >= 0 &&
@@ -445,11 +504,6 @@ function projectLayerEntries(project) {
 function layerVisible(project, color, target) {
   const value = project.visibleLayers?.[color];
   return value?.[target] !== false;
-}
-
-function colorLayerVisible(project, color) {
-  const value = project.visibleLayers?.[color];
-  return value?.white !== false || value?.black !== false;
 }
 
 function cellVisualTarget(project, x, y) {

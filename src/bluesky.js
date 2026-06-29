@@ -29,10 +29,16 @@ export async function loginBluesky(identifier, password) {
   return session;
 }
 
-export async function postQrxelToBluesky({ session, caption, inputBlob, artBlob, project }) {
+export async function postQrxelToBluesky({ session, caption, images, project }) {
   const liveSession = await refreshBlueskySession(session);
-  const art = await uploadBlob(liveSession, artBlob);
-  const input = await uploadBlob(liveSession, inputBlob);
+  const uploadedImages = [];
+  for (const image of images) {
+    const uploaded = await uploadBlob(liveSession, image.blob);
+    uploadedImages.push({
+      image: uploaded.blob,
+      alt: image.alt || imageAltText(image.key, project)
+    });
+  }
   const text = caption?.trim() || shareCaption();
   const record = {
     $type: "app.bsky.feed.post",
@@ -41,16 +47,7 @@ export async function postQrxelToBluesky({ session, caption, inputBlob, artBlob,
     createdAt: new Date().toISOString(),
     embed: {
       $type: "app.bsky.embed.images",
-      images: [
-        {
-          image: art.blob,
-          alt: artworkAltText(project)
-        },
-        {
-          image: input.blob,
-          alt: inputAltText()
-        }
-      ]
+      images: uploadedImages
     }
   };
 
@@ -75,9 +72,32 @@ export function inputAltText() {
 }
 
 export function artworkAltText(project) {
-  const labels = visibleMarkerLabels(project);
-  if (!labels.length) return "A colorful pixel-art QR code artwork made with qrxel.";
-  return `A colorful pixel-art QR code artwork made with qrxel. Markers label shapes as: ${labels.join(", ")}.`;
+  return artworkAltTextWithPrefix(project, "A colorful pixel-art QR code artwork made with qrxel.");
+}
+
+export function originalAltText(project) {
+  return artworkAltTextWithPrefix(project, "A qrxel artwork showing edits made on pixels matching the original scan polarity over the QR matrix.", "white");
+}
+
+export function invertedAltText(project) {
+  return artworkAltTextWithPrefix(project, "An inverted qrxel companion image showing edits made on pixels that were black in the source QR code over the inverted QR matrix.", "black");
+}
+
+export function layersAltText(project) {
+  return artworkAltTextWithPrefix(project, "A qrxel artwork on a black background showing all painted color layers without the QR matrix.");
+}
+
+function artworkAltTextWithPrefix(project, prefix, target = null) {
+  const labels = visibleMarkerLabels(project, target);
+  if (!labels.length) return prefix;
+  return `${prefix} Markers label shapes as: ${labels.join(", ")}.`;
+}
+
+function imageAltText(key, project) {
+  if (key === "source") return inputAltText();
+  if (key === "inverted") return invertedAltText(project);
+  if (key === "layers") return layersAltText(project);
+  return originalAltText(project);
 }
 
 export function tagFacets(text) {
@@ -154,16 +174,16 @@ async function errorMessage(response) {
   }
 }
 
-function visibleMarkerLabels(project) {
+function visibleMarkerLabels(project, target = null) {
   if (project?.markersVisible === false) return [];
   const visibleLayers = project?.visibleLayers || {};
   return (project?.markers || [])
-    .filter((marker) => marker?.label && colorLayerVisible(visibleLayers[marker.color]))
+    .filter((marker) => marker?.label && (!target || marker.target === target) && layerVisible(visibleLayers[marker.color], marker.target || "white"))
     .map((marker) => marker.label.trim())
     .filter(Boolean)
     .slice(0, 8);
 }
 
-function colorLayerVisible(value) {
-  return value?.white !== false || value?.black !== false;
+function layerVisible(value, target) {
+  return value?.[target] !== false;
 }
